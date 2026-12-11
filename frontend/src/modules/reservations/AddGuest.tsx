@@ -25,7 +25,7 @@ export function AddGuest({ reservation: r, data, onSaved, onClose }: {
     units: room.units.filter((item) => item.active && !blocked.has(item.id) && (room.type === "private"
       ? (r.room_assignments.find((place) => place.room_id === room.id)?.pax ?? r.pax) +
         r.added_guests.filter((guest) => guest.unit_id === item.id).length < item.capacity
-      : !r.unit_ids.includes(item.id) && !r.added_guests.some((guest) => guest.unit_id === item.id))),
+      : !occupiedUnits(r, day, r.check_out).includes(item.id))),
   }));
   const available = choices.flatMap(({ units }) => units);
   const selected = available.find((item) => String(item.id) === unit) ?? (available.length === 1 ? available[0] : undefined);

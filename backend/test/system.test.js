@@ -955,7 +955,7 @@ test("reservas, permisos y persistencia transaccional", async () => {
     const changed = await request(transferPath + "/move", transfer);
     assert.equal(changed.status, 200, changed.body.error);
     const recorded = (await request("/reservations")).body.find((row) => row.id === transferred.body.id);
-    assert.deepEqual(recorded.occupancy, [
+    assert.deepEqual(recorded.occupancy.map(({ unit_id, starts_on, ends_on }) => ({ unit_id, starts_on, ends_on })), [
       { unit_id: transferStay.unit_ids[0], starts_on: "2090-07-01", ends_on: "2090-07-03" },
       { unit_id: destination, starts_on: "2090-07-03", ends_on: "2090-07-05" },
     ]);
@@ -1028,6 +1028,8 @@ test("reservas, permisos y persistencia transaccional", async () => {
     assert.equal(mistaken.status, 201);
     const mistakenCharge = (await request(`/folios/${guestSheet.id}`)).body.entries.find((row) => row.pub_charge && row.total_cents === 1250);
     const removePath = `/folios/${guestSheet.id}/services/${mistakenCharge.service_id}/void`;
+    const pubFields = { day: mistakenCharge.day, service: mistakenCharge.service, detail: mistakenCharge.detail, total_cents: mistakenCharge.total_cents };
+    assert.equal((await request(removePath.replace(/\/void$/, ""), { ...pubFields, total_cents: 10, expected: pubFields }, "PATCH")).status, 409);
     assert.equal((await request(removePath, { reason: "Hoja equivocada" }, "POST", "")).status, 401);
     assert.equal((await request(removePath, { reason: "" })).status, 400);
     assert.equal((await request(removePath.replace(String(guestSheet.id) + "/services", String(transferFolio.id) + "/services"), { reason: "Error" })).status, 404);
@@ -1069,7 +1071,7 @@ test("reservas, permisos y persistencia transaccional", async () => {
     assert.ok(pubAcrossTurns.some((row) => row.source === "manual" && row.voided && row.kind === "expense"));
     const pubSummaryPath = "/cash/pub/summary";
     assert.equal((await request(pubSummaryPath, undefined, "GET", "")).status, 401);
-    const expectedPub = { cash_cents: 0, transfer_cents: 0 };
+    const expectedPub = { cash_cents: 0, transfer_cents: 0, usd_cents: 0, usd_value_cents: 0 };
     for (const row of pubAcrossTurns.filter((row) => !row.voided)) {
       expectedPub[row.method === "Efectivo" ? "cash_cents" : "transfer_cents"] +=
         row.kind === "income" ? row.base_cents : -row.base_cents;

@@ -21,7 +21,7 @@ export function paidNights(db, reservationId, nightlyCents, overrides) {
   const extras = db.prepare("SELECT joined_on,nightly_cents FROM guests WHERE reservation_id=? AND joined_on IS NOT NULL").all(reservationId);
   return db
     .prepare(
-      `SELECT p.lodging_day AS day, SUM(p.retained_cents) AS total FROM folio_payment_balances p
+      `SELECT p.lodging_day AS day, SUM(p.retained_cents-p.charge_adjustment_cents) AS total FROM folio_payment_balances p
      JOIN folios f ON f.id=p.folio_id
      WHERE f.reservation_id=? AND p.lodging_day IS NOT NULL AND p.voided=0
      GROUP BY p.lodging_day`,

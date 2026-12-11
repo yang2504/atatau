@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { openDatabase } from "../src/core/database.js";
 import { localDay } from "../src/core/charges.js";
-import { bcbRateHandler, readOfficialRate } from "../src/modules/bcb.js";
+import { bcbRateHandler, euroPaymentRate, readEuroRate, readOfficialRate } from "../src/modules/bcb.js";
 
 const official = `<article class="bcb-kpi2-card is-tc-oficial has-range-label">
   <time datetime="2026-11-09">Vigente hasta el 9</time>
@@ -71,6 +71,33 @@ test("hospedaje usa el BCB vigente y aplica el respaldo cuando no hay cotizació
     assert.deepEqual(expired.lodging_rate, { scaled_rate: 70000, source: "manual" });
     db.prepare("DELETE FROM lodging_exchange_rate").run();
     assert.equal((await lookup(offline)).lodging_rate, null);
+  } finally {
+    db.close();
+  }
+});
+
+test("el euro toma Bs por EUR del BCB y conserva la última publicación", async () => {
+  const db = openDatabase(":memory:");
+  const html = `<div>TABLA DE COTIZACIONES DEL 4 DE DICIEMBRE  DE 2025&nbsp;</div>
+    <tr><td>EURO</td><td class="centro">EUR</td><td class="numero">13.05246</td><td>0.92473</td></tr>`;
+  try {
+    db.prepare("INSERT INTO euro_exchange_rate VALUES(1,80000)").run();
+    const offline = () => bcbRateHandler(db, async () => { throw Error("sin internet"); }, "EUR");
+    assert.equal((await lookup(offline())).rate_source, "manual");
+    assert.throws(() => readEuroRate(html.replace(">EUR<", ">USD<")));
+    assert.throws(() => readEuroRate(html.replace("DICIEMBRE", "MES")));
+    const online = bcbRateHandler(db, async url => {
+      assert.match(url, /bcb\.gob\.bo\/librerias\/indicadores\/otras/);
+      return new Response(html);
+    }, "EUR");
+    const official = await lookup(online);
+    assert.equal(official.scaled_rate, 130525);
+    assert.equal(official.rate_source, "bcb");
+    assert.equal(official.published_on, "2025-12-04");
+    assert.equal(euroPaymentRate(db).scaled_rate, official.scaled_rate);
+    assert.deepEqual(await lookup(offline()), { ...official, unavailable: true });
+    const older = bcbRateHandler(db, async () => new Response(html.replace("2025", "2024")), "EUR");
+    assert.deepEqual(await lookup(older), { ...official, unavailable: true });
   } finally {
     db.close();
   }

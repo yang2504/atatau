@@ -7,7 +7,13 @@ import { cents, money, paymentMethods } from "../../lib/money";
 import type { Data, User } from "../../lib/types";
 
 type Entry = {
-  source: "manual" | "folio" | "stay" | "pop" | "refund";
+  source: "manual" | "folio" | "stay" | "pop" | "refund" | "change" | "fund";
+  foreign_cents: number | null;
+  scaled_rate: number;
+  converted_cents: number;
+  agreed_cents: number | null;
+  change_cents: number;
+  change_box: string | null;
   id: number;
   day: string;
   kind: "income" | "expense";
@@ -27,18 +33,20 @@ type Turn = {
   author: string; window_key: string | null; refresh_at?: string | null;
 };
 type HistoricalTurn = Turn & { id: number; started_at: string; expires_at: string };
+type ChangeFund = { balance_cents: number; initialized: boolean; entries: Entry[] };
 type CamiloEstimate = {
   estimated_cents: number;
   reservations: { reservation_id: number; guest_name: string; accommodation: string | null; check_in: string; check_out: string; amount_cents: number }[];
 };
 const outsideSchedule = (turn: Turn) => /^(outside|extra):/.test(turn.window_key ?? "");
-const sources = { manual: "Manual", folio: "Hoja de consumo", stay: "Cobro de estadía", pop: "Venta Pub", refund: "Reembolso" };
+const sources = { manual: "Manual", folio: "Hoja de consumo", stay: "Cobro de estadía", pop: "Venta Pub", refund: "Reembolso", change: "Vuelto en Bs", fund: "Aporte" };
 const transferMethods = paymentMethods.filter((method) => method !== "Efectivo");
 
 export function Cash({ user, revision, summaryTarget, onReservation }: { user: User; revision: Data; summaryTarget: HTMLDivElement | null; onReservation: (id: number) => void }) {
   const admin = user.role !== "receptionist";
-  const [box, setBox] = useState<"petty" | "pub">("petty");
-  const boxLabel = box === "pub" ? "Caja Pub" : "Caja Chica";
+  const [box, setBox] = useState<"petty" | "pub" | "reserve">("petty");
+  const isReserve = box === "reserve";
+  const boxLabel = isReserve ? "Caja Chica" : box === "pub" ? "Caja Pub" : "Caja del turno";
   const [view, setView] = useState("current");
   const [movementFilter, setMovementFilter] = useState<"all" | Entry["kind"]>("all");
   const [month, setMonth] = useState(today().slice(0, 7));
@@ -47,9 +55,9 @@ export function Cash({ user, revision, summaryTarget, onReservation }: { user: U
   const [voiding, setVoiding] = useState<Entry | null>(null);
   const [editing, setEditing] = useState<Entry | null>(null);
   const [notice, setNotice] = useState("");
-  const [account, setAccount] = useState<"cash" | "transfer">("cash");
+  const [account, setAccount] = useState<"cash" | "transfer" | "usd" | "eur">("cash");
   const [transferMethod, setTransferMethod] = useState("QR");
-  const method = transferMethod;
+  const method = isReserve ? "Efectivo" : transferMethod;
   const [amount, setAmount] = useState("");
   const [entries, setEntries] = useState<Entry[] | null>(null);
   const [version, setVersion] = useState(0);
@@ -88,7 +96,7 @@ export function Cash({ user, revision, summaryTarget, onReservation }: { user: U
     setMovementKind(kind);
   }
   const isPub = box === "pub";
-  const [pubBalance, setPubBalance] = useState<{ cash_cents: number; transfer_cents: number } | null>(null);
+  const [pubBalance, setPubBalance] = useState<{ cash_cents: number; transfer_cents: number; usd_cents: number; usd_value_cents: number } | null>(null);
   const [pubBalanceError, setPubBalanceError] = useState(false);
   useEffect(() => {
     if (!isPub) return;
@@ -96,7 +104,7 @@ export function Cash({ user, revision, summaryTarget, onReservation }: { user: U
     let request = 0;
     function refresh() {
       const id = ++request;
-      void api<{ cash_cents: number; transfer_cents: number }>("/cash/pub/summary").then((balance) => {
+      void api<{ cash_cents: number; transfer_cents: number; usd_cents: number; usd_value_cents: number }>("/cash/pub/summary").then((balance) => {
         if (!active || id !== request) return;
         setPubBalance(balance);
         setPubBalanceError(false);
@@ -113,8 +121,30 @@ export function Cash({ user, revision, summaryTarget, onReservation }: { user: U
       window.removeEventListener("focus", refresh);
     };
   }, [isPub, version, revision]);
+  const [fund, setFund] = useState<ChangeFund | null>(null);
+  const [deposit, setDeposit] = useState("");
+  useEffect(() => {
+    if (!isReserve) return;
+    let active = true;
+    void api<ChangeFund>("/cash/change-fund")
+      .then(result => { if (active) setFund(result); })
+      .catch(error => { if (active) setError(error.message); });
+    return () => { active = false; };
+  }, [isReserve, version, revision]);
+  async function depositFund(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (busy) return;
+    setError("");
+    setBusy(true);
+    try {
+      await api("/cash/change-fund", { amount_cents: cents(deposit) });
+      setDeposit("");
+      setVersion(value => value + 1);
+    } catch (error) { setError((error as Error).message); }
+    finally { setBusy(false); }
+  }
   const byTurn = view === "current" || view === "history";
-  const path = view === "camilo" ? false : view === "monthly" ? `/cash/monthly?month=${month}&box=${box}`
+  const path = isReserve || view === "camilo" ? false : view === "monthly" ? `/cash/monthly?month=${month}&box=${box}`
     : byTurn ? (view === "current" || turnId) && `/cash/turns/${view === "current" ? "current" : turnId}?box=${box}`
     : `/cash/daily?box=${box}`;
   useEffect(() => {
@@ -154,22 +184,32 @@ export function Cash({ user, revision, summaryTarget, onReservation }: { user: U
   const incomeByMethod = new Map<string, number>();
   let income = 0;
   let expenses = 0;
-  const accountEntries = entries?.filter((row) => (row.method === "Efectivo") === (account === "cash"));
+  const foreign = account === "usd" || account === "eur";
+  const currency = account === "eur" ? "EUR" : "USD";
+  const foreignLabel = account === "eur" ? "Euros recibidos" : "Dólares recibidos";
+  const accountEntries = entries?.filter((row) => (row.method === "Efectivo" ? "cash" : row.method === "Dólares" ? "usd" : row.method === "Euros" ? "eur" : "transfer") === account);
   for (const row of accountEntries ?? []) {
     if (row.voided) continue;
     if (row.kind === "income") {
-      income += row.base_cents;
+      income += row.foreign_cents && foreign ? row.foreign_cents : row.base_cents;
       incomeByMethod.set(row.method, (incomeByMethod.get(row.method) ?? 0) + row.base_cents);
     } else {
       expenses += row.base_cents;
     }
   }
   const visibleEntries = accountEntries?.filter((row) => movementFilter === "all" || row.kind === movementFilter);
-  const total = (amount: number) => entries ? money(amount) : "—";
+  const reserveEntries = fund?.entries.filter((row) => movementFilter === "all" || row.kind === movementFilter);
+  const reserveTotal = (kind: Entry["kind"]) => fund ? money(fund.entries.reduce((sum, row) =>
+    sum + (!row.voided && row.kind === kind ? row.base_cents : 0), 0)) : "—";
+  const usdMoney = (amount: number) => `USD ${(amount / 100).toFixed(2)}`;
+  const foreignMoney = (amount: number) => `${currency} ${(amount / 100).toFixed(2)}`;
+  const total = (amount: number) => entries ? (foreign ? foreignMoney(amount) : money(amount)) : "—";
   function switchBox(next: typeof box) {
     if (box === next) return;
     setEntries(null);
     setError("");
+    setNotice("");
+    setMovementFilter("all");
     setBox(next);
     setView("current");
   }
@@ -212,25 +252,40 @@ export function Cash({ user, revision, summaryTarget, onReservation }: { user: U
     }
   }
 
+  function entryActions(row: Entry) {
+    return row.source === "manual" && !row.voided && <div className="row-actions">
+      <button className="text-button" disabled={busy} onClick={() => { openMovement(row.kind); setEditing(row); setAmount((row.base_cents / 100).toFixed(2)); setTransferMethod(row.method); }}>Editar</button>
+      <button className="text-button" disabled={busy} onClick={() => { setError(""); setVoiding(row); }}>Anular</button>
+    </div>;
+  }
+
+  const movementFilters = <div className="tabs ledger-tabs" role="group" aria-label="Tipo de movimiento">
+    {([["all", "Todos"], ["income", "Ingresos"], ["expense", "Egresos"]] as const).map(([value, label]) =>
+      <button key={value} className={movementFilter === value ? "active" : ""}
+        aria-pressed={movementFilter === value} onClick={() => setMovementFilter(value)}>{label}</button>)}
+  </div>;
+
   return <div className="form-stack cash-workspace">
     {isPub && summaryTarget && createPortal(
       <section className="panel metric-card stat pub-balance" aria-label="Resumen de Caja Pub">
         <span className="metric-icon"><Icon name="cash" size={24} /></span>
         <div className="stat-copy" aria-live="polite" aria-atomic="true">
           <span className="metric-label">Caja Pub · Saldo acumulado</span>
-          <strong className="metric-value">{pubBalance && !pubBalanceError ? money(pubBalance.cash_cents + pubBalance.transfer_cents) : "—"}</strong>
+          <strong className="metric-value">{pubBalance && !pubBalanceError ? money(pubBalance.cash_cents + pubBalance.transfer_cents + pubBalance.usd_value_cents) : "—"}</strong>
           {pubBalanceError ? <small>Saldo no disponible</small> : pubBalance ?
             <div className="pub-balance-breakdown">
               <small>Efectivo <b>{money(pubBalance.cash_cents)}</b></small>
               <small>Transferencias <b>{money(pubBalance.transfer_cents)}</b></small>
+              {!!pubBalance.usd_cents && <small>Dólares <b>{usdMoney(pubBalance.usd_cents)}</b></small>}
             </div> : <small>Consultando saldo…</small>}
         </div>
       </section>, summaryTarget)}
     <div className="tabs" aria-label="Elegir caja" role="group">
-      <button className={box === "petty" ? "active" : ""} aria-pressed={box === "petty"} onClick={() => switchBox("petty")} disabled={busy}>Caja Chica</button>
+      <button className={box === "petty" ? "active" : ""} aria-pressed={box === "petty"} onClick={() => switchBox("petty")} disabled={busy}>Caja del turno</button>
+      <button className={isReserve ? "active" : ""} aria-pressed={isReserve} onClick={() => switchBox("reserve")} disabled={busy}>Caja Chica</button>
       <button className={box === "pub" ? "active" : ""} aria-pressed={box === "pub"} onClick={() => switchBox("pub")} disabled={busy}>Caja Pub</button>
     </div>
-    {!isPub && <div className="tabs" role="group" aria-label="Período de caja">
+    {!isPub && !isReserve && <div className="tabs" role="group" aria-label="Período de caja">
       <button className={view === "current" ? "active" : ""} aria-pressed={view === "current"} onClick={() => switchView("current")}>Mi turno</button>
       <button className={view === "history" ? "active" : ""} aria-pressed={view === "history"} onClick={() => switchView("history")}>Historial de turnos</button>
       {box === "petty" && <button className={view === "camilo" ? "active" : ""} aria-pressed={view === "camilo"}
@@ -243,7 +298,40 @@ export function Cash({ user, revision, summaryTarget, onReservation }: { user: U
     {!movementKind && !voiding && <ErrorBox message={error} />}
     {notice && <p className="group-booking-summary" role="status">{notice}</p>}
     <div>
-      {view === "camilo" ? <section className="panel">
+      {isReserve ? <section className="panel form-stack">
+        <div className="section-toolbar">
+          <h2>Caja Chica</h2>
+          {fund?.initialized && <div className="row-actions">
+            <button className="button primary" onClick={() => openMovement("income")} disabled={busy}><Icon name="plus" size={16} /> Registrar ingreso</button>
+            <button className="button secondary" onClick={() => openMovement("expense")} disabled={busy}>Registrar egreso</button>
+          </div>}
+        </div>
+        <section className="ledger-summary" aria-label="Resumen de Caja Chica">
+          <div className="ledger-totals" aria-live="polite">
+            <span>Ingresos acumulados <strong>{reserveTotal("income")}</strong></span>
+            <span>Egresos acumulados <strong>{reserveTotal("expense")}</strong></span>
+            <span className="ledger-net">Efectivo disponible <strong>{fund ? money(fund.balance_cents) : "—"}</strong></span>
+          </div>
+        </section>
+        {user.role === "superadmin" && fund && !fund.initialized && <form className="row-actions" onSubmit={depositFund}>
+          <label>Fondo inicial (Bs)
+            <input value={deposit} onChange={event => setDeposit(event.target.value)} inputMode="decimal" required />
+          </label>
+          <button className="button primary compact" disabled={busy}>Registrar fondo inicial</button>
+        </form>}
+        {fund && !fund.initialized && user.role !== "superadmin" && <p className="quiet-state">El superadministrador debe registrar el fondo inicial para habilitar los movimientos.</p>}
+        {!!fund?.entries.length && movementFilters}
+        {reserveEntries?.length ? <div className="table-scroll"><table>
+          <thead><tr><th>Fecha</th><th>Movimiento</th><th>Importe</th><th>Acción</th></tr></thead>
+          <tbody>{reserveEntries.map(row => <tr key={`${row.source}-${row.id}`} className={row.voided ? "void-row" : row.kind === "expense" ? "ledger-expense-row" : undefined}>
+            <td>{shortDate(row.day, true)}</td>
+            <td><span className={`tag ledger-kind ${row.kind}`}>{row.kind === "income" ? "Ingreso" : "Egreso"}</span>
+              <strong>{row.detail}</strong><small className="cell-sub">{row.author}{row.voided ? " · Anulado" : ""}</small></td>
+            <td>{row.kind === "income" ? "+" : "−"}{money(row.base_cents)}</td>
+            <td>{entryActions(row)}</td>
+          </tr>)}</tbody>
+        </table></div> : fund?.initialized && <p className="quiet-state">No hay movimientos para este filtro.</p>}
+      </section> : view === "camilo" ? <section className="panel">
         <div className="section-toolbar">
           <div><h2>A/C CAMILO · Liquidación mensual</h2>
             <p className="muted">Hospedaje pagado al intermediario, por mes de registro. Importes en Bs según lo registrado por recepción.</p></div>
@@ -272,7 +360,7 @@ export function Cash({ user, revision, summaryTarget, onReservation }: { user: U
             <h2>{boxLabel} · {isPub ? "Mi turno" : byTurn ? (turn?.id ? `Turno #${turn.id}` : view === "current" ? "Mi turno" : "Historial de turnos") : view === "monthly" ? "Cuaderno mensual" : shortDate(today())}</h2>
             <p className="muted">{box === "pub" ? "Ventas, ingresos y egresos de tu turno." : "Hospedaje, servicios e ingresos de recepción."}</p>
           </div>
-          {view === "current" && turn?.started_at && <div className="row-actions">
+          {view === "current" && !foreign && turn?.started_at && <div className="row-actions">
             <button className="button primary" onClick={() => openMovement("income")}><Icon name="plus" size={16} /> Registrar ingreso</button>
             <button type="button" className="button secondary" onClick={() => openMovement("expense")}>Registrar egreso</button>
           </div>}
@@ -299,9 +387,13 @@ export function Cash({ user, revision, summaryTarget, onReservation }: { user: U
             onClick={() => setAccount("cash")} disabled={busy}>Efectivo</button>
           <button className={account === "transfer" ? "active" : ""} aria-pressed={account === "transfer"}
             onClick={() => setAccount("transfer")} disabled={busy}>Transferencia</button>
+          <button className={account === "usd" ? "active" : ""} aria-pressed={account === "usd"}
+            onClick={() => setAccount("usd")} disabled={busy}>Dólares</button>
+          <button className={account === "eur" ? "active" : ""} aria-pressed={account === "eur"}
+            onClick={() => setAccount("eur")} disabled={busy}>Euros</button>
         </div>
-        <section className={`ledger-summary${account === "transfer" ? " ledger-other" : ""}`} aria-label={account === "cash" ? "Efectivo en caja" : "Transferencia"}>
-          <h3>{account === "cash" ? "Efectivo en caja" : "Transferencia"}</h3>
+        <section className={`ledger-summary${account === "transfer" ? " ledger-other" : ""}`} aria-label={account === "cash" ? "Efectivo en caja" : foreign ? foreignLabel : "Transferencia"}>
+          <h3>{account === "cash" ? "Efectivo en caja" : foreign ? foreignLabel : "Transferencia"}</h3>
           <div className="ledger-totals">
             <span>Ingresos <strong>{total(income)}</strong></span>
             <button type="button" className="ledger-expenses cash-expense-link" aria-pressed={movementFilter === "expense"}
@@ -316,11 +408,7 @@ export function Cash({ user, revision, summaryTarget, onReservation }: { user: U
             {" · Ingresos por medio al importe base"}
           </p>}
         </section>
-        <div className="tabs ledger-tabs" role="group" aria-label="Tipo de movimiento">
-          {([["all", "Todos"], ["income", "Ingresos"], ["expense", "Egresos"]] as const).map(([value, label]) =>
-            <button key={value} className={movementFilter === value ? "active" : ""}
-              aria-pressed={movementFilter === value} onClick={() => setMovementFilter(value)}>{label}</button>)}
-        </div>
+        {movementFilters}
         {movementFilter === "expense" && <div className="cash-expense-heading">
           <h3>{isPub ? "Egresos del turno" : "Egresos del período"}</h3>
           <span>{accountEntries?.filter((row) => row.kind === "expense" && !row.voided).length ?? 0} vigentes · {total(expenses)}</span>
@@ -329,7 +417,7 @@ export function Cash({ user, revision, summaryTarget, onReservation }: { user: U
         {visibleEntries?.length === 0 && <p className="quiet-state">{accountEntries?.length ? "No hay movimientos de este tipo." : "Aún no hay movimientos en esta cuenta."}</p>}
         {!!visibleEntries?.length && <div className="table-scroll">
           <table>
-            <thead><tr><th>Fecha</th><th>Concepto</th><th>Medio</th><th>Importe base</th><th>Acción</th></tr></thead>
+            <thead><tr><th>Fecha</th><th>Concepto</th><th>Medio</th><th>{foreign ? foreignLabel : "Importe base"}</th><th>Acción</th></tr></thead>
             <tbody>{visibleEntries.map((row) => <tr key={`${row.source}-${row.id}`} className={row.voided ? "void-row" : row.kind === "expense" ? "ledger-expense-row" : undefined}>
               <td>{shortDate(row.day, byTurn)}{row.recorded_at && <small className="cell-sub">Registro {localDateTime(row.recorded_at)}</small>}</td>
               <td><span className={`tag ledger-kind ${row.kind}`}>{row.kind === "expense" ? "Egreso" : "Ingreso"}</span>
@@ -338,15 +426,16 @@ export function Cash({ user, revision, summaryTarget, onReservation }: { user: U
                   {" · "}{row.author}{row.voided ? " · Anulado" : ""}</small>
                 {row.reservation_id && <button className="text-button" onClick={() => onReservation(row.reservation_id!)}>Abrir hoja</button>}</td>
               <td>{row.method}</td>
-              <td><strong>{row.kind === "expense" ? "−" : "+"}{money(row.base_cents)}</strong>
+              <td><strong>{row.kind === "expense" ? "−" : "+"}{foreign ? foreignMoney(row.foreign_cents ?? 0) : money(row.base_cents)}</strong>
+                {foreign && <small className="cell-sub">1 {currency} = {row.scaled_rate / 10000} Bs · Equivalente {money(row.converted_cents)}
+                  {row.agreed_cents !== null && ` · Acordado ${money(row.agreed_cents)}`}<br />
+                  Abono {money(row.base_cents)} · Cambio {money(row.change_cents)}
+                  {row.change_box && (row.change_box === "pub" ? " de Caja Pub" : row.change_box === "reserve" ? " de Caja Chica" : " del turno")}</small>}
                 {row.surcharge_cents > 0 && <small className="cell-sub">
                   {row.method === "Tarjeta" ? "Comisión descontada" : "Recargo histórico"} {money(row.surcharge_cents)}
                 </small>}
               </td>
-              <td>{row.source === "manual" && !row.voided && <div className="row-actions">
-                <button className="text-button" disabled={busy} onClick={() => { openMovement(row.kind); setEditing(row); setAmount((row.base_cents / 100).toFixed(2)); setTransferMethod(row.method); }}>Editar</button>
-                <button className="text-button" disabled={busy} onClick={() => { setError(""); setVoiding(row); }}>Anular</button>
-              </div>}</td>
+              <td>{entryActions(row)}</td>
             </tr>)}</tbody>
           </table>
         </div>}
@@ -355,12 +444,12 @@ export function Cash({ user, revision, summaryTarget, onReservation }: { user: U
         className="cash-dialog" onClose={() => { if (!busy) { setError(""); setMovementKind(null); } }}>
         <ErrorBox message={error} />
         <form className="form-stack" onSubmit={record}>
-          {(admin || editing) && <label>Fecha<input type="date" name="day" defaultValue={editing?.day ?? today()} required /></label>}
+          {(admin || editing) && <label>Fecha<input type="date" name="day" defaultValue={editing?.day ?? today()} max={isReserve ? today() : undefined} required /></label>}
           <label>Concepto<input name="detail" defaultValue={editing?.detail} placeholder="Ej. Compra de insumos" maxLength={160} required /></label>
           <label>Importe base (Bs)<input value={amount} onChange={(e) => setAmount(e.target.value)} inputMode="decimal" pattern="[0-9]{1,7}([.,][0-9]{1,2})?" required /></label>
-          <label>Medio de pago<select value={method} onChange={(e) => setTransferMethod(e.target.value)}>
+          {isReserve ? <p className="muted">Efectivo en bolivianos</p> : <label>Medio de pago<select value={method} onChange={(e) => setTransferMethod(e.target.value)}>
             {paymentMethods.map((item) => <option key={item}>{item}</option>)}
-          </select></label>
+          </select></label>}
           {movementKind === "income" && method === "Tarjeta" && <CardCharge base={base} />}
           <div className="modal-actions">
             <button className="button secondary" type="button" disabled={busy} onClick={() => { setError(""); setMovementKind(null); }}>Cancelar</button>

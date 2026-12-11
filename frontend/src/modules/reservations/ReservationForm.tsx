@@ -5,7 +5,8 @@ import { api, today, addDays, daysBetween, shortDate, statusNames } from "../../
 import { Modal, ErrorBox, Icon } from "../../components/UI";
 import { StayDates } from "./StayDates";
 import { ReservationStaff } from "./ReservationStaff";
-import { cents, money, paymentMethods, lodgingPaymentMethods } from "../../lib/money";
+import { cents, money, foreignPaymentMethods, paymentMethods, lodgingPaymentMethods } from "../../lib/money";
+import { ForeignPayment, foreignFields } from "../../components/ForeignPayment";
 import { CardCharge } from "../../components/CardCharge";
 import { lodgingTotal, normalRoomRate, occupiedUnits } from "../../lib/lodging";
 import { GroupRooms } from "./GroupRooms";
@@ -30,10 +31,37 @@ export function ReservationForm({
   onMove?: (reservation: Reservation) => void;
 }) {
   const r = reservation;
+  const [bedDay] = useState(today);
+  const currentSpans = r?.occupancy.filter((span) => span.starts_on <= bedDay && span.ends_on > bedDay) ?? [];
+  const editingBeds = r?.status === "in_house" && data.rooms.some((room) => room.type === "dorm" &&
+    room.units.some((unit) => currentSpans.some((span) => span.unit_id === unit.id)));
+  const [bedChoices, setBedChoices] = useState<Record<string, number[]>>({});
+  const bedGroups = editingBeds ? data.rooms.filter((room) => room.type === "dorm").flatMap((room) => {
+    const here = currentSpans.filter((span) => room.units.some((unit) => unit.id === span.unit_id));
+    const primary = here.filter((span) => span.guest_id === null);
+    const groups = [...(primary.length ? [primary] : []), ...here.filter((span) => span.guest_id !== null).map((span) => [span])];
+    return groups.map((spans) => {
+      const guest = r.added_guests.find((guest) => guest.id === spans[0].guest_id);
+      const key = guest ? `guest-${guest.id}` : `room-${room.id}`;
+      const assigned = spans.map((span) => span.unit_id);
+      const selected = bedChoices[key] ?? assigned;
+      const until = spans[0].ends_on;
+      const occupied = new Set(data.reservations.filter((other) => other.id !== r.id)
+        .flatMap((other) => occupiedUnits(other, bedDay, until)));
+      for (const span of r.occupancy)
+        if (span.starts_on < until && span.ends_on > bedDay && !spans.some((s) => s.slot === span.slot)) occupied.add(span.unit_id);
+      const removed = spans.filter((span) => !selected.includes(span.unit_id));
+      const added = selected.filter((id) => !assigned.includes(id));
+      return { room, guest, key, assigned, selected, occupied,
+        changes: removed.map((span, i) => ({ slot: span.slot, from: span.unit_id, to: added[i] })) };
+    });
+  }) : [];
+  const bedsReady = bedGroups.every((group) => group.selected.length === group.assigned.length);
+  const bedChanges = bedGroups.flatMap((group) => group.changes);
   const [addingGuest, setAddingGuest] = useState(false);
   const [group, setGroup] = useState(!!r?.room_assignments.length);
   const [assignments, setAssignments] = useState<RoomAssignment[]>(r?.room_assignments ?? []);
-  const initialUnit = r?.unit_ids[0] ?? draft?.unit_id;
+  const initialUnit = (editingBeds ? currentSpans.find((span) => !span.guest_id)?.unit_id : undefined) ?? r?.unit_ids[0] ?? draft?.unit_id;
   const initialRoom =
     data.rooms.find((room) => room.units.some((u) => u.id === initialUnit)) ??
     data.rooms.find((room) => room.active);
@@ -89,7 +117,8 @@ export function ReservationForm({
   const registerNow = directToday && status === "confirmed";
   const priced = /^\d{1,7}([.,]\d{1,2})?$/.test(rate) && (!group || cents(rate) <= 100_000_000);
   const total = lodgingTotal(r, start, end, priced ? cents(rate) : 0);
-  const lodgingDue = Math.max(0, total - (r?.lodging_paid_cents ?? 0));
+  const adjustedLodgingTotal = total + (r?.lodging_adjustment_cents ?? 0);
+  const lodgingDue = Math.max(0, adjustedLodgingTotal - (r?.lodging_paid_cents ?? 0));
   const collect = collectOnArrival && lodgingDue > 0;
   const advanceBase = /^\d{1,9}([.,]\d{1,2})?$/.test(advanceAmount) ? cents(advanceAmount) : 0;
   const historical = r?.status === "cancelled" || (r?.status === "checked_out" && r.check_out <= today());
@@ -106,7 +135,7 @@ export function ReservationForm({
   );
   const groupReady = assignments.length >= 2 && (!r || groupPax === r.pax) && assignments.every((item) => {
     const room = data.rooms.find((room) => room.id === item.room_id);
-    return historical || (room?.active && Number.isInteger(item.pax) && item.pax >= 1 && item.pax <= room.capacity &&
+    return editingBeds || historical || (room?.active && Number.isInteger(item.pax) && item.pax >= 1 && item.pax <= room.capacity &&
       (room.type === "private" ? item.unit_ids.length === 1 : item.unit_ids.length === item.pax) &&
       item.unit_ids.every((id) => !conflicting.has(id) && room.units.some((unit) => unit.id === id && unit.active)));
   });
@@ -136,6 +165,10 @@ export function ReservationForm({
     }
     const submitter = (e.nativeEvent as SubmitEvent).submitter;
     const operation = submitter instanceof HTMLButtonElement ? submitter.value : "";
+    if (!bedsReady) {
+      setError("Selecciona una cama por persona antes de guardar.");
+      return;
+    }
     if (operation === "cancelled" && !window.confirm(group
       ? "¿Cancelar la reserva de grupo y liberar todas sus habitaciones?"
       : "¿Cancelar esta reserva y liberar sus fechas?")) return;
@@ -168,15 +201,16 @@ export function ReservationForm({
           folio_holder: !group && mode === "shared" ? form.get("folio_holder") : undefined,
           unit_ids: group ? undefined : units,
           room_assignments: group ? assignments : undefined,
+          bed_change: bedChanges.length ? { day: bedDay, changes: bedChanges } : undefined,
           comments: form.get("comments"),
           check_in_payment: (registerNow || operation === "in_house") && collect
-            ? { method: arrivalMethod, amount_cents: lodgingDue }
+            ? { ...foreignFields(form, arrivalMethod), method: arrivalMethod, amount_cents: lodgingDue }
             : undefined,
           stay_payment: collect && !(registerNow || operation === "in_house") && operation !== "advance" && operation !== "cancelled"
-            ? { method: arrivalMethod, amount_cents: lodgingDue }
+            ? { ...foreignFields(form, arrivalMethod), method: arrivalMethod, amount_cents: lodgingDue }
             : undefined,
           advance_payment: operation === "advance" || (group && !r && !registerNow && !collect && advanceBase > 0)
-            ? { method: advanceMethod, amount_cents: advanceBase, expected_balance_cents: lodgingDue }
+            ? { ...foreignFields(form, advanceMethod, "advance"), method: advanceMethod, amount_cents: advanceBase, expected_balance_cents: lodgingDue }
             : undefined,
         },
         r ? "PUT" : "POST",
@@ -231,12 +265,14 @@ export function ReservationForm({
             setEnd(to);
           }}
         />
-        {canArrive || r?.status === "in_house" ? <p className="muted small">
+        {canArrive || r?.status === "in_house" ? <p className="form-note">
           Para agregar noches con otra tarifa, usa Alargar estadía en el calendario.
         </p> : null}
         {group ? <>
-          <GroupRooms rooms={data.rooms} assignments={assignments} occupied={conflicting}
-            datesReady={nights > 0} historical={historical} onChange={setAssignments} />
+          {editingBeds ? assignments.filter((item) => data.rooms.some((room) => room.id === item.room_id && room.type === "private"))
+            .map((item) => <p key={item.room_id}>{data.rooms.find((room) => room.id === item.room_id)?.name} · {item.pax} personas</p>) :
+            <GroupRooms rooms={data.rooms} assignments={assignments} occupied={conflicting}
+              datesReady={nights > 0} historical={historical} onChange={setAssignments} />}
           {r && groupPax !== r.pax && <p className="error">Distribuye las {r.pax} personas de la reserva entre los cuartos.</p>}
           {groupGuestLabels.length > 0 && <details>
             <summary>Agregar nombres de huéspedes (opcional)</summary>
@@ -260,7 +296,7 @@ export function ReservationForm({
                 const next = data.rooms.find((r) => r.id === id)!;
                 setUnits(next.type === "private" ? [next.units[0].id] : []);
               }}
-              disabled={!!r?.moves.length || !!onMove && r?.status === "in_house"}
+              disabled={editingBeds || !!r?.moves.length || !!onMove && r?.status === "in_house"}
               required
             >
               <option value={0} disabled>
@@ -290,7 +326,7 @@ export function ReservationForm({
             />
           </label>
         </div>
-        {room?.type === "dorm" && (
+        {!editingBeds && room?.type === "dorm" && (
           <fieldset>
             <legend>
               Una cama por persona · {units.length} seleccionada(s)
@@ -304,7 +340,7 @@ export function ReservationForm({
                   <input
                     type="checkbox"
                     checked={units.includes(unit.id)}
-                    disabled={!!r?.moves.length || !!onMove && r?.status === "in_house"}
+                    disabled={historical || !!r?.moves.length || r?.status === "in_house" || (conflicting.has(unit.id) && !units.includes(unit.id))}
                     onChange={(e) =>
                       setUnits(
                         e.target.checked
@@ -340,6 +376,23 @@ export function ReservationForm({
             </div>
           </details>
         )}
+        </>}
+        {editingBeds && <>
+          <p className="form-note">El cambio de cama se aplica desde la noche del {shortDate(bedDay)}. Desmarca la cama anterior y marca la nueva.</p>
+          {bedGroups.map(({ key, room, guest, assigned, selected, occupied }) => <fieldset key={key}>
+            <legend>{room.name}{guest && ` · ${guest.name}`} · {selected.length} de {assigned.length} {assigned.length === 1 ? "cama" : "camas"}</legend>
+            <div className="bed-options">
+              {room.units.filter((u) => u.active || selected.includes(u.id)).map((unit) => {
+                const checked = selected.includes(unit.id);
+                const blocked = occupied.has(unit.id) || !unit.active || !room.active;
+                return <label key={unit.id} className={`bed-option${blocked ? " unavailable" : ""}`}>
+                  <input type="checkbox" checked={checked} disabled={blocked && !checked}
+                    onChange={() => setBedChoices({ ...bedChoices, [key]: checked ? selected.filter((id) => id !== unit.id) : [...selected, unit.id] })} />
+                  {unit.label}{occupied.has(unit.id) ? " · ocupada" : (!unit.active || !room.active) && " · retirada"}
+                </label>;
+              })}
+            </div>
+          </fieldset>)}
         </>}
         <div className="form-grid">
           <label>
@@ -398,7 +451,8 @@ export function ReservationForm({
             <h3>Huéspedes incorporados</h3>
             <ul>{r.added_guests.map((guest) => {
               const room = data.rooms.find((item) => item.units.some((unit) => unit.id === guest.unit_id));
-              const bed = room?.type === "dorm" ? room.units.find((unit) => unit.id === guest.unit_id)?.label : null;
+              const bedId = currentSpans.find((span) => span.guest_id === guest.id)?.unit_id ?? guest.unit_id;
+              const bed = room?.type === "dorm" ? room.units.find((unit) => unit.id === bedId)?.label : null;
               return <li key={guest.id}>{guest.name} · desde {shortDate(guest.joined_on)} · {room?.name}{bed && ` · ${bed}`}</li>;
             })}</ul>
           </div>}
@@ -467,7 +521,7 @@ export function ReservationForm({
           <input name="folio_holder" maxLength={100} defaultValue={r?.folio_holder} placeholder="Si queda vacío, se usa el titular de la reserva" />
         </label>}
         {r && (
-          <p className="muted small">
+          <p className="form-note">
             El PAX original y el tipo de cuenta se conservan. Usa Ampliar huéspedes para registrar una incorporación.
           </p>
         )}
@@ -489,7 +543,7 @@ export function ReservationForm({
               <input type="checkbox" checked={collectOnArrival} onChange={(e) => setCollectOnArrival(e.target.checked)} />
               Pagar estadía completa · {money(lodgingDue)}
             </label>
-            <p>{nights} {nights === 1 ? "noche" : "noches"} · Total {money(total)} · Abonado {money(r?.lodging_paid_cents ?? 0)} · Saldo {money(lodgingDue)}. Los consumos se pagan por separado.</p>
+            <p>{nights} {nights === 1 ? "noche" : "noches"} · Total {money(adjustedLodgingTotal)} · Abonado {money(r?.lodging_paid_cents ?? 0)} · Saldo {money(lodgingDue)}. Los consumos se pagan por separado.</p>
             {collect && <>
               <label>Medio de pago de la estadía
                 <select value={arrivalMethod} onChange={(e) => setArrivalMethod(e.target.value)} required>
@@ -497,6 +551,7 @@ export function ReservationForm({
                   {lodgingPaymentMethods.map((method) => <option key={method}>{method}</option>)}
                 </select>
               </label>
+              {foreignPaymentMethods.includes(arrivalMethod) && <ForeignPayment key={arrivalMethod} method={arrivalMethod} base={lodgingDue} />}
               {arrivalMethod === "Tarjeta" && <CardCharge base={lodgingDue} />}
               {arrivalMethod === "A/C CAMILO" && <p className="form-note">
                 Hospedaje pagado a Camilo. El huésped queda sin saldo de hospedaje y el importe pasa al estimado mensual por recibir, sin ingreso de dinero en Caja.
@@ -512,12 +567,13 @@ export function ReservationForm({
             </label>
             <label>Medio de pago del adelanto
               <select value={advanceMethod} disabled={!advanceBase} onChange={(e) => setAdvanceMethod(e.target.value)}>
-                {paymentMethods.map((method) => <option key={method}>{method}</option>)}
+                {[...paymentMethods, ...foreignPaymentMethods].map((method) => <option key={method}>{method}</option>)}
               </select>
             </label>
           </div>
           {groupAdvanceInvalid && <p className="error">Ingresa un importe válido que no supere el saldo de hospedaje.</p>}
-          {advanceMethod === "Tarjeta" && advanceBase > 0 && <CardCharge base={advanceBase} />}
+          {foreignPaymentMethods.includes(advanceMethod) && advanceBase > 0 && <ForeignPayment key={advanceMethod} method={advanceMethod} base={advanceBase} prefix="advance" canRoundCharge={advanceBase === lodgingDue} />}
+            {advanceMethod === "Tarjeta" && advanceBase > 0 && <CardCharge base={advanceBase} />}
         </fieldset>}
         {group && <section className="group-booking-summary" aria-label="Resumen de la reserva">
           <div>
@@ -525,7 +581,7 @@ export function ReservationForm({
             <p aria-live="polite">{assignments.length} {assignments.length === 1 ? "cuarto" : "cuartos"} · {groupPax} {groupPax === 1 ? "persona" : "personas"} · {nights || "—"} {nights === 1 ? "noche" : "noches"}</p>
           </div>
           {priced && nights > 0 && <dl>
-            <div><dt>Hospedaje total</dt><dd>{money(total)}</dd></div>
+            <div><dt>Hospedaje total</dt><dd>{money(adjustedLodgingTotal)}</dd></div>
             {!!(r?.lodging_paid_cents || (!r && (collect ? lodgingDue : advanceBase))) && <div>
               <dt>{r ? "Abonado" : collect ? "Pago de estadía" : `Adelanto · ${advanceMethod}`}</dt>
               <dd>{money(r?.lodging_paid_cents ?? (collect ? lodgingDue : advanceBase))}</dd>
@@ -537,7 +593,7 @@ export function ReservationForm({
           <button type="button" className="button secondary" onClick={onClose}>
             Cerrar
           </button>
-          <button disabled={busy || (group ? !groupReady || !priced || groupAdvanceInvalid : !room) || !end || r?.status === "cancelled"} className="button primary">
+          <button disabled={busy || !bedsReady || (group ? !groupReady || !priced || groupAdvanceInvalid : !room) || !end || r?.status === "cancelled"} className="button primary">
             {busy ? "Guardando…" : r ? "Guardar cambios" : registerNow ? (collect ? arrivalMethod === "A/C CAMILO" ? "Registrar entrada · A/C CAMILO" : "Registrar entrada y cobro" : "Registrar entrada")
               : collect ? "Crear reserva y pagar estadía" : group ? "Crear reserva de grupo" : "Crear reserva"}
           </button>
@@ -560,10 +616,11 @@ export function ReservationForm({
               </label>
               <label>Medio de pago del adelanto
                 <select value={advanceMethod} onChange={(e) => setAdvanceMethod(e.target.value)}>
-                  {paymentMethods.map((method) => <option key={method}>{method}</option>)}
+                  {[...paymentMethods, ...foreignPaymentMethods].map((method) => <option key={method}>{method}</option>)}
                 </select>
               </label>
             </div>
+            {foreignPaymentMethods.includes(advanceMethod) && advanceBase > 0 && <ForeignPayment key={advanceMethod} method={advanceMethod} base={advanceBase} prefix="advance" canRoundCharge={advanceBase === lodgingDue} />}
             {advanceMethod === "Tarjeta" && <CardCharge base={advanceBase} />}
             <button className="button secondary" value="advance" disabled={busy || !advanceBase || advanceBase > lodgingDue}>
               Registrar adelanto

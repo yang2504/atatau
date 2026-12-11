@@ -170,6 +170,56 @@ export function openDatabase(
       });
     } finally { db.exec("PRAGMA foreign_keys = ON"); }
   }
+  if (db.prepare("PRAGMA user_version").get().user_version < 20) {
+    db.exec("PRAGMA foreign_keys = OFF");
+    try {
+      transaction(db, () => {
+        if (db.prepare("PRAGMA user_version").get().user_version >= 20) return;
+        db.exec(readFileSync(new URL("./020-dollar-payments.sql", import.meta.url), "utf8"));
+        if (db.prepare("PRAGMA foreign_key_check").get())
+          throw new Error("La migración 020 dejaría referencias sin resolver.");
+        db.exec("PRAGMA user_version = 20");
+      });
+    } finally { db.exec("PRAGMA foreign_keys = ON"); }
+  }
+  if (db.prepare("PRAGMA user_version").get().user_version < 21) {
+    db.exec("PRAGMA foreign_keys = OFF");
+    try {
+      transaction(db, () => {
+        if (db.prepare("PRAGMA user_version").get().user_version >= 21) return;
+        db.exec(readFileSync(new URL("./021-euros-change-fund.sql", import.meta.url), "utf8"));
+        if (db.prepare("PRAGMA foreign_key_check").get())
+          throw new Error("La migración 021 dejaría referencias sin resolver.");
+        db.exec("PRAGMA user_version = 21");
+      });
+    } finally { db.exec("PRAGMA foreign_keys = ON"); }
+  }
+  if (db.prepare("PRAGMA user_version").get().user_version < 22) {
+    transaction(db, () => {
+      if (db.prepare("PRAGMA user_version").get().user_version >= 22) return;
+      db.exec(readFileSync(new URL("./022-bcb-euro.sql", import.meta.url), "utf8"));
+      db.exec("PRAGMA user_version = 22");
+    });
+  }
+  if (db.prepare("PRAGMA user_version").get().user_version < 23) {
+    transaction(db, () => {
+      if (db.prepare("PRAGMA user_version").get().user_version >= 23) return;
+      db.exec(readFileSync(new URL("./023-bob-payment-rounding.sql", import.meta.url), "utf8"));
+      db.exec("PRAGMA user_version = 23");
+    });
+  }
+  transaction(db, () => {
+    if (db.prepare("PRAGMA user_version").get().user_version >= 24) return;
+    db.exec(readFileSync(new URL("./024-dorm-bed-changes.sql", import.meta.url), "utf8"));
+    db.exec("PRAGMA user_version = 24");
+  });
+  if (db.prepare("PRAGMA user_version").get().user_version < 25) {
+    transaction(db, () => {
+      if (db.prepare("PRAGMA user_version").get().user_version >= 25) return;
+      db.exec(readFileSync(new URL("./025-petty-cash-movements.sql", import.meta.url), "utf8"));
+      db.exec("PRAGMA user_version = 25");
+    });
+  }
   db.prepare(
     "INSERT OR IGNORE INTO platforms (id,name,active) VALUES (1,'Sin reserva / directo',1),(2,'Booking',1),(3,'Hostelworld',1)",
   ).run();

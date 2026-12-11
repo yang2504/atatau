@@ -921,15 +921,17 @@ small {
 .calendar-footer {
   padding: 14px 20px;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
 }
 .legend {
   display: flex;
-  gap: 18px;
-  font-size: 9px;
-  color: var(--muted);
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  font-size: 11px;
+  color: #52614c;
 }
 .legend > span {
   display: flex;
@@ -952,8 +954,9 @@ small {
   background: #c6c7bb;
 }
 .calendar-footer p {
-  font-size: 9px;
-  color: var(--muted);
+  margin: 0;
+  font-size: 11px;
+  color: #52614c;
 }
 .count {
   display: inline-flex;
@@ -1221,11 +1224,13 @@ small {
 }
 .form-note {
   background: #f4f6ee;
-  padding: 11px 13px;
-  color: #8b987a;
-  font-size: 11px;
+  border: 1px solid #d5dfcf;
+  padding: 12px 14px;
+  color: #354e40;
+  font-size: 14px;
+  line-height: 1.45;
   border-radius: 7px;
-  margin-top: -7px;
+  margin: 0;
 }
 .tabs {
   display: flex;
@@ -2069,7 +2074,6 @@ details[open] summary {
   }
   .calendar-footer .legend {
     gap: 11px;
-    font-size: 8px;
   }
   .room-cards {
     grid-template-columns: 1fr;
@@ -2208,14 +2212,42 @@ details[open] summary {
 }
 .folio-table th { font-size: .8125rem; background: var(--folio-soft); }
 .folio-table td strong { font-size: inherit; color: inherit; }
-.folio-charge-name, .folio-operators, .folio-payment-item { overflow-wrap: anywhere; }
+.folio-charge-name, .folio-payment-item { overflow-wrap: anywhere; }
 .folio-table .cell-sub { font-size: .8125rem; color: var(--folio-muted); margin-top: 3px; }
 .folio-amount { min-width: 5.25rem; font-variant-numeric: tabular-nums; }
 .folio-table .folio-row-due,
 .folio-table .folio-row-due .cell-sub { color: var(--folio-due); }
-.folio-operator { display: block; }
 .folio-charge-actions { min-width: 8rem; }
 .folio-charge-actions .button { min-height: 34px; }
+.folio-service-actions { margin: 0; }
+.folio-service-actions > summary, .folio-row-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 36px;
+  padding: 5px 9px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: white;
+  color: var(--green);
+  font: inherit;
+  font-size: .875rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.folio-service-actions > summary { list-style: none; }
+.folio-service-actions > summary::-webkit-details-marker { display: none; }
+.folio-service-actions[open] > summary { background: var(--folio-soft); }
+.folio-service-actions[open] > summary svg { transform: rotate(90deg); }
+.folio-action-list { display: grid; justify-items: start; gap: 2px; padding: 5px 0; }
+.folio-action-list .folio-row-action { border-color: transparent; }
+.folio-action-list .danger { color: var(--folio-due); }
+.folio-service-actions > summary:hover, .folio-row-action:hover:enabled { background: var(--folio-soft); }
+.folio-action-list .danger:hover:enabled { background: #faebe7; }
+.folio-row-action:disabled { cursor: default; opacity: .55; }
+.folio-charge-actions .payment-history { margin-top: 6px; }
+.button.folio-delete-confirm { color: white; background: #91271f; border-color: #91271f; }
+.button.folio-delete-confirm:hover:enabled { background: #752019; }
 .folio-movements { margin-top: 18px; }
 .folio-movements h3 { margin: 0 0 5px; }
 .folio-history { margin-top: 22px; border-top: 1px solid var(--border); padding-top: 16px; }
@@ -2246,6 +2278,8 @@ details[open] summary {
   .folio-summary { border-top: 1px solid #bacfc0; padding-top: 6px; }
   .folio-toolbar-main { align-items: start; }
   .folio-toolbar-actions .button, .folio-filters button, .folio-charge-actions .button { min-height: 40px; }
+  .folio-service-actions > summary, .folio-row-action { min-height: 44px; }
+  .folio-action-list { display: flex; flex-wrap: wrap; gap: 5px; }
   .folio-dialog .form-grid { grid-template-columns: minmax(0, 1fr); }
   .folio-payment-dialog .form-grid { grid-template-columns: minmax(0, 1fr); }
   .folio-table, .folio-table tbody { display: block; }
@@ -2270,8 +2304,7 @@ details[open] summary {
     font-size: .75rem;
     color: var(--folio-muted);
   }
-  .folio-charge-name, .folio-operators, .folio-charge-actions { grid-column: 1 / -1; }
-  .folio-operators { font-size: .8125rem; }
+  .folio-charge-name, .folio-charge-actions { grid-column: 1 / -1; }
 }
 .reservation-staff,
 .bcb-metadata {
@@ -2665,9 +2698,20 @@ details[open] summary {
 .ledger-kind { margin-right: 7px; }
 .ledger-kind.income { background: #e7f1e3; color: #28523c; }
 .ledger-kind.expense { background: #fbe3da; color: #842d20; }
-.card-charge { display: flex; gap: 10px; align-items: flex-start; }
-.card-charge svg { flex: none; margin-top: 2px; }
-.card-charge small { display: block; margin-top: 3px; }
+.card-charge { background: #edf5eb; color: var(--green-dark); }
+.card-charge-heading { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-size: 15px; }
+.card-charge-heading svg { flex: none; }
+.card-charge-amount { margin-inline-start: auto; font-size: 18px; }
+.card-charge dl {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 4px 12px;
+  border-top: 1px solid #d5dfcf;
+  margin: 8px 0 0;
+  padding-top: 8px;
+}
+.card-charge dd { margin: 0; text-align: end; font-weight: 650; }
+.card-charge-amount, .card-charge dd { font-variant-numeric: tabular-nums; }
 .void-row { color: #687467; background: #f6f7f4; }
 .settings-grid .setting-list > div > .row-actions { justify-content: flex-end; flex-wrap: wrap; }
 @media (max-width: 800px) {
@@ -2846,6 +2890,38 @@ details[open] summary {
 .reservation-actions { gap: 4px; }
 .reservation-actions button { width: 26px; height: 24px; }
 .reservation-block.has-actions { padding-inline-end: 40px; }
+.days-21 .reservation-block strong {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.1;
+}
+.compact-reservation .reservation-avatar { display: none; }
+.days-21 .compact-reservation.single-night strong {
+  -webkit-line-clamp: 3;
+  font-size: 12px;
+}
+.reservation-block.compact-reservation.has-actions {
+  height: 62px;
+  align-items: flex-start;
+  padding: 2px 4px 20px;
+}
+.compact-reservation.has-actions small {
+  position: absolute;
+  inset-inline: 4px 62px;
+  bottom: 5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.compact-reservation.single-night.has-actions small { display: none; }
+.compact-reservation + .reservation-actions {
+  align-self: end;
+  flex-direction: row;
+  margin-bottom: 2px;
+}
+.compact-reservation + .reservation-actions button { height: 20px; }
 .reservation-block.in_house, .reservation-block.checked_out { color: #294538; }
 .calendar-page .calendar-scroll { min-height: 180px; }
 .legend-dot.missed-arrival { background: #c9edc7; border: 1px dashed #496b58; }

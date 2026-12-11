@@ -28,8 +28,34 @@ const movesFor = (db, id) => db.prepare(
 ).all(id);
 
 const occupancyFor = (db, id) => db.prepare(
-  "SELECT unit_id,starts_on,ends_on FROM reservation_occupancy WHERE reservation_id=? AND starts_on<ends_on ORDER BY starts_on,unit_id",
+  "SELECT unit_id,starts_on,ends_on,slot,original_unit_id,guest_id FROM reservation_occupancy WHERE reservation_id=? AND starts_on<ends_on ORDER BY starts_on,unit_id",
 ).all(id);
+
+function changeBeds(db, reservation, request, day) {
+  if (reservation?.status !== "in_house" || request.day !== day || day < reservation.check_in || day >= reservation.check_out)
+    fail("El cambio de cama requiere una noche vigente y la entrada registrada. Vuelve a abrir la reserva.", 409);
+  const changes = request.changes;
+  if (!Array.isArray(changes) || !changes.length || new Set(changes.map((c) => c?.slot)).size !== changes.length)
+    fail("Revisa las camas que deseas cambiar.");
+  const occupancy = occupancyFor(db, reservation.id);
+  const find = db.prepare("SELECT u.room_id,u.active,r.type,r.active AS room_active FROM units u JOIN rooms r ON r.id=u.room_id WHERE u.id=?");
+  const save = db.prepare(`INSERT INTO reservation_bed_changes(reservation_id,slot,day,unit_id) VALUES(?,?,?,?)
+    ON CONFLICT(reservation_id,slot,day) DO UPDATE SET unit_id=excluded.unit_id`);
+  for (const change of changes) {
+    const from = occupancy.find((s) => s.slot === change?.slot && s.starts_on <= day && day < s.ends_on);
+    if (!from || from.unit_id !== change.from) fail("La asignación de camas cambió. Vuelve a abrir la reserva.", 409);
+    const to = find.get(integer(change.to, "Cama"));
+    if (!to?.active || !to.room_active || to.type !== "dorm" || to.room_id !== find.get(from.unit_id).room_id)
+      fail("Selecciona una cama habilitada del mismo dormitorio.");
+    save.run(reservation.id, from.slot, day, change.to);
+  }
+  if (db.prepare(`SELECT 1 FROM reservation_occupancy a JOIN reservation_occupancy b
+    ON b.reservation_id=a.reservation_id AND b.unit_id=a.unit_id AND b.slot<>a.slot
+    JOIN units u ON u.id=a.unit_id JOIN rooms r ON r.id=u.room_id AND r.type='dorm'
+    WHERE a.reservation_id=? AND a.starts_on<a.ends_on AND b.starts_on<b.ends_on
+      AND a.starts_on<b.ends_on AND b.starts_on<a.ends_on LIMIT 1`).get(reservation.id))
+    fail("Una cama está asignada a otro huésped de la reserva.", 409);
+}
 
 function validateExtraRates(extras, start, end, base, rates) {
   for (const day of nightDates(start, end)) {
@@ -49,6 +75,9 @@ export function listReservations(db, full = 1) {
         (SELECT COALESCE(SUM(p.retained_cents),0) FROM folio_payment_balances p
           JOIN folios f ON f.id=p.folio_id WHERE f.reservation_id=r.id
           AND p.lodging_day IS NOT NULL AND p.voided=0) AS lodging_paid_cents,
+        (SELECT COALESCE(SUM(p.charge_adjustment_cents),0) FROM folio_payments p
+          JOIN folios f ON f.id=p.folio_id WHERE f.reservation_id=r.id
+          AND p.lodging_day IS NOT NULL AND p.voided=0) AS lodging_adjustment_cents,
         EXISTS(SELECT 1 FROM folio_payment_balances cp JOIN folios cf ON cf.id=cp.folio_id
           WHERE cf.reservation_id=r.id AND cp.method='A/C CAMILO' AND cp.voided=0 AND cp.retained_cents>0) AS camilo
         FROM reservations r JOIN platforms p ON p.id=r.platform_id
@@ -113,6 +142,7 @@ function reservationSnapshot(db, reservation, rates) {
     guests: db.prepare("SELECT id,name FROM guests WHERE reservation_id=? AND joined_on IS NULL ORDER BY id").all(fields.id),
     added_guests: addedGuests(db, fields.id),
     moves: movesFor(db, fields.id),
+    bed_changes: db.prepare("SELECT slot,day,unit_id FROM reservation_bed_changes WHERE reservation_id=? ORDER BY day,slot").all(fields.id),
     folios: db.prepare("SELECT id,title FROM folios WHERE reservation_id=? ORDER BY id").all(fields.id),
     night_rates: rates,
   };
@@ -146,7 +176,7 @@ function addGuest(db, id, body, user) {
     if (unit.type === "private") {
       if ((original[0].pax ?? reservation.pax) + extras.filter((guest) => guest.unit_id === unitId).length >= unit.capacity)
         fail("La habitación no tiene plazas para otro huésped durante toda su estadía.", 409);
-    } else if (original.some((item) => item.unit_id === unitId) || extras.some((guest) => guest.unit_id === unitId) ||
+    } else if (occupancyFor(db, id).some((s) => s.unit_id === unitId && s.ends_on > day) ||
         occupiedUnit(db).get({ unit: unitId, id, end: reservation.check_out, start: day })) {
       fail("La cama está ocupada durante parte de la estadía. Elige otra cama.", 409);
     }
@@ -389,13 +419,22 @@ export function saveReservation(db, body, user, id = null, extension = false, op
         )
         .get(integer(id, "Cama")),
     );
+    if (body.bed_change != null) {
+      if (datesChanged || status !== "in_house") fail("Guarda el cambio de cama con las fechas y el estado actuales.");
+      changeBeds(db, previous, body.bed_change, operationDay);
+    }
+    const bedHistory = body.bed_change != null || Boolean(before?.bed_changes.length);
+    const segmented = moves.length > 0 || bedHistory;
+    if (previous?.status === "in_house" && previous.check_in <= operationDay && operationDay < previous.check_out &&
+        before.units.some((u) => !uniqueUnits.has(u.unit_id) && units.some((v) => v?.room_id === u.room_id && v.type === "dorm")))
+      fail("Cambia las camas desde la noche actual para conservar las noches anteriores.", 409);
     let keepHistory = false;
     if (previous && start === previous.check_in && end === previous.check_out && previous.pax === pax &&
         (status === "cancelled" || (end <= localDay() && status === previous.status))) {
       const savedUnits = db.prepare("SELECT unit_id FROM allocations WHERE reservation_id=?").all(id);
       keepHistory = savedUnits.length === uniqueUnits.size && savedUnits.every((unit) => uniqueUnits.has(unit.unit_id));
     }
-    if (units.some((u) => !u || (!moves.length && !keepHistory && (!u.active || !u.room_active))))
+    if (units.some((u) => !u || (!segmented && !keepHistory && (!u.active || !u.room_active))))
       fail("La habitación o la cama no está habilitada.");
     if (group) {
       const unitsById = new Map(units.map((unit) => [unit.id, unit]));
@@ -416,21 +455,22 @@ export function saveReservation(db, body, user, id = null, extension = false, op
         "Asigna una cama por persona en dormitorios y respeta la capacidad de las privadas.",
       );
     // Half-open intervals: checkout day can be another guest's check-in day.
-    if (moves.length) {
-      if (start !== previous.check_in || end <= moves.at(-1).day ||
+    if (segmented) {
+      if ((moves.length && (start !== previous.check_in || end <= moves.at(-1).day)) ||
+          (bedHistory && ((!extension && start !== previous.check_in) || before.bed_changes.some((c) => c.day >= end))) ||
           before.units.length !== uniqueUnits.size || before.units.some((unit) => !uniqueUnits.has(unit.unit_id)))
-        fail("Usa Cambiar de habitación para conservar los traslados registrados.", 409);
+        fail("Conserva las plazas y las fechas de los cambios registrados.", 409);
       if (status !== "cancelled") {
+        if (datesChanged) db.prepare("UPDATE reservations SET check_in=?,check_out=? WHERE id=?").run(start, end, id);
         const overlap = occupiedUnit(db);
-        const find = db.prepare(`SELECT u.active,u.capacity,r.active AS room_active,r.type
+        const find = db.prepare(`SELECT u.active,u.capacity,u.room_id,r.active AS room_active,r.type
           FROM units u JOIN rooms r ON r.id=u.room_id WHERE u.id=?`);
         for (const span of occupancyFor(db, id)) {
-          const stop = span.ends_on === previous.check_out || span.ends_on > end ? end : span.ends_on;
-          if (span.starts_on >= stop) continue;
-          if (overlap.get({ unit: span.unit_id, id, end: stop, start: span.starts_on }))
+          if (overlap.get({ unit: span.unit_id, id, end: span.ends_on, start: span.starts_on }))
             fail("Una plaza del traslado está ocupada en esas fechas.", 409);
           const unit = find.get(span.unit_id);
-          if (stop > localDay() && (!unit.active || !unit.room_active || (unit.type === "private" && unit.capacity < pax)))
+          if (span.ends_on > operationDay && (!unit.active || !unit.room_active ||
+              (unit.type === "private" && unit.capacity < (places.get(unit.room_id)?.count ?? pax))))
             fail("Una plaza del traslado ya no tiene capacidad o está inhabilitada.", 409);
         }
       }
@@ -459,10 +499,13 @@ export function saveReservation(db, body, user, id = null, extension = false, op
         const activeUnit = db.prepare(`SELECT u.capacity FROM units u JOIN rooms r ON r.id=u.room_id
           WHERE u.id=? AND u.active=1 AND r.active=1`);
         const countByUnit = new Map();
-        for (const guest of extras)
+        for (const guest of extras) {
+          if (bedHistory && db.prepare("SELECT r.type FROM units u JOIN rooms r ON r.id=u.room_id WHERE u.id=?").get(guest.unit_id).type === "dorm")
+            continue; // Sus tramos ya se validaron con la cama efectiva de cada noche.
           if (overlap.get({ unit: guest.unit_id, id, end, start: guest.joined_on }))
             fail(`La plaza de ${guest.name} está ocupada en el nuevo rango.`, 409);
           else countByUnit.set(guest.unit_id, (countByUnit.get(guest.unit_id) ?? 0) + 1);
+        }
         if (!keepHistory) {
           for (const [unitId, count] of countByUnit) {
             const capacity = activeUnit.get(unitId)?.capacity ?? 0;
@@ -570,7 +613,7 @@ export function saveReservation(db, body, user, id = null, extension = false, op
     }
     const action = !previous ? "create" : extension ? "extend" : checkingIn ? "check_in" :
       status === "cancelled" && previous.status !== status ? "cancel" :
-      checkingOut ? "check_out" : "update";
+      checkingOut ? "check_out" : body.bed_change ? "change_bed" : "update";
     const after = reservationSnapshot(db, db.prepare("SELECT * FROM reservations WHERE id=?").get(id), nextRates);
     audit(db, user, action, "reservation", id, before, after);
     if (!previous && checkingIn) audit(db, user, "check_in", "reservation", id, null, after);
@@ -605,7 +648,7 @@ export function reservationModule(db) {
         SELECT r.id AS reservation_id,u.room_id,COALESCE(SUM(a.pax),r.pax) AS pax
         FROM stays r JOIN reservation_occupancy o ON o.reservation_id=r.id AND o.extra=0
           AND o.starts_on<o.ends_on AND o.starts_on<? AND o.ends_on>=?
-        JOIN units u ON u.id=o.unit_id LEFT JOIN allocations a ON a.reservation_id=r.id AND a.unit_id=o.unit_id
+        JOIN units u ON u.id=o.unit_id LEFT JOIN allocations a ON a.reservation_id=r.id AND a.unit_id=o.original_unit_id
         GROUP BY r.id,u.room_id
       ), places AS (
         SELECT *,SUM(pax) OVER (PARTITION BY reservation_id ORDER BY room_id) AS last_position

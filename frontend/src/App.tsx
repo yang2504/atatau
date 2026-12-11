@@ -427,7 +427,7 @@ export default function App() {
             onReservation={(reservation) => setEditor({ reservation })}
             onFolio={setSelectedFolio}
           />
-          <DollarRate />
+          <DollarRate canEdit={user.role !== "receptionist"} />
           <div className="topbar-date">
             <Icon name="calendar" size={17} />
             {new Intl.DateTimeFormat("es-BO", {
@@ -565,7 +565,10 @@ export default function App() {
                       </tr>
                     </thead>
                     <tbody>
-                      {visibleReservations.map((r) => (
+                      {visibleReservations.map((r) => {
+                        const occupancy = r.status === "in_house" && r.check_in <= day && day < r.check_out
+                          ? r.occupancy.filter((span) => span.starts_on <= day && day < span.ends_on) : r.occupancy;
+                        return (
                         <tr key={r.id}>
                           <td>
                             <strong>{r.guest_name}</strong>
@@ -581,7 +584,7 @@ export default function App() {
                             {data.rooms
                               .filter((room) =>
                                 room.units.some((u) =>
-                                  r.occupancy.some((span) => span.unit_id === u.id),
+                                  occupancy.some((span) => span.unit_id === u.id),
                                 ),
                               )
                               .map((room) => (
@@ -592,7 +595,7 @@ export default function App() {
                                     {room.type === "dorm"
                                       ? room.units
                                           .filter((u) =>
-                                            r.occupancy.some((span) => span.unit_id === u.id),
+                                            occupancy.some((span) => span.unit_id === u.id),
                                           )
                                           .map((u) => u.label)
                                           .join(", ")
@@ -618,7 +621,8 @@ export default function App() {
                             </button>
                           </td>
                         </tr>
-                      ))}
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>

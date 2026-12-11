@@ -1,5 +1,58 @@
 # Cambios y decisiones importantes
 
+## 2026-12-09 — Ingresos y egresos de Caja Chica
+
+- Después de registrar el fondo inicial, recepción y administración pueden registrar, corregir y anular movimientos manuales de efectivo en Bs. La caja conserva el saldo entre turnos, muestra ingresos y egresos acumulados y comparte el saldo disponible con los vueltos.
+- La migración 025 conserva el historial de caja. Respaldar la carpeta de datos con Atatau cerrado antes de actualizar recepción.
+- Pasaron las 16 pruebas, TypeScript y la compilación. En Chrome, con una base temporal y una cuenta de recepción, se verificaron los ingresos, egresos, el límite por saldo y la anulación. La instalación en recepción queda pendiente.
+
+## 2026-12-07 — Corrección de servicios en la hoja de consumo
+
+- Un servicio cargado por error se puede eliminar desde **Acciones**. La confirmación muestra el saldo resultante y registra el motivo. Un consumo del Pub devuelve sus unidades al inventario. Los abonos retenidos se deben resolver antes de eliminar el cargo.
+- La hoja reúne **Editar**, **Abonar** y **Eliminar** en controles desplegables con iconos y texto. La edición de un servicio manual conserva los pagos y comprueba los valores originales para detectar cambios desde otra sesión.
+- Se verificaron las 16 pruebas del backend, TypeScript y la compilación. En Chrome se probaron las acciones con una cuenta de recepción en escritorio y pantalla móvil, incluida la cancelación antes de eliminar y la actualización del saldo.
+
+## 2026-12-07 — Cambio de cama después de la entrada
+
+- Recepción puede cambiar de cama dentro del mismo dormitorio con las casillas del modal de reserva. La nueva cama se ocupa desde la noche local de hoy. Los grupos y los huéspedes incorporados conservan sus plazas, hojas y tarifas.
+- La migración 024 guarda los cambios por plaza y fecha. Antes de actualizar una instalación, respaldar la carpeta de datos con la aplicación cerrada según el README.
+- Pasaron las 16 pruebas, la revisión de TypeScript y la compilación. En Chrome se verificó con una cuenta de recepción el cambio después de la primera noche, el bloqueo de una cama con una reserva futura y la cama seleccionada al reabrir el modal.
+
+## 2026-12-04 — Redondeo de cobros y vueltos en bolivianos
+
+- Los pagos en USD y EUR permiten usar un equivalente acordado en bolivianos enteros, redondear el vuelto y redondear el cargo al cubrirlo completo. Se conserva la conversión de referencia y se descuenta el vuelto entregado de la caja elegida. Anular un cobro revierte también el ajuste del cargo.
+- Migración 023. Respaldar la carpeta de datos antes de actualizar, según el README. Pasaron las 15 pruebas, TypeScript y la compilación. En Chrome se probó el cobro desde la hoja y la reserva con un equivalente acordado de Bs 220, un cargo redondeado a Bs 217 y Bs 3 de vuelto.
+
+## 2026-12-04 — Redondeo a dólares enteros
+
+- Al cobrar en USD se puede usar el importe exacto o elegir el entero superior o inferior. Al subir, se muestra el vuelto en Bs. Al bajar, se registra el equivalente recibido y se muestra cuánto queda pendiente. El backend comprueba la cotización y el importe redondeado.
+- Validación con 15 pruebas de backend, TypeScript y compilación. Sin migración para este cambio.
+
+## 2026-12-04 — Euro desde el BCB
+
+- Tipos de cambio y los cobros en EUR consultan la tabla de otras monedas del BCB. Se usa la columna de bolivianos por euro a cuatro decimales y se muestra la fecha publicada. Si falla la consulta se conserva el último dato descargado. El respaldo manual se usa cuando todavía no hay datos del BCB.
+- Migración 022. Respaldar la carpeta de datos antes de actualizar, como indica el README. Pasaron las 15 pruebas y la compilación. En Chrome con base temporal se verificó la consulta real del BCB y un cobro en euros desde la hoja y la reserva.
+
+## 2026-12-04 — Caja Chica y cobros en euros
+
+- Caja Chica acumula el fondo para vuelto entre turnos. Solo el superadministrador registra su fondo inicial y aportes. Los nuevos vueltos pueden salir de Caja Chica o del efectivo del turno. Los egresos históricos del Pub conservan su origen.
+- La pantalla Tipos de cambio muestra el dólar y la cotización operativa del euro, que administración registra en Bs por EUR. La hoja y la reserva aceptan euros y guardan el importe recibido, la cotización aplicada y el vuelto. Caja muestra USD y EUR en pestañas distintas.
+- Migración 021. Cerrar Atatau y respaldar su carpeta de datos antes de actualizar, como indica el README.
+- Pasaron las 14 pruebas, TypeScript y la compilación. En Chrome con datos ficticios se verificaron la cotización, el pago en euros desde la hoja y la reserva, la pestaña Euros y el egreso en Caja Chica.
+
+## 2026-12-04 — Cobros en dólares y cambio en bolivianos
+
+- Recepción y administración pueden cobrar abonos y estadías en USD. Cada cobro conserva los dólares recibidos, la cotización aplicada, el equivalente, el vuelto en Bs y la caja de origen. La pestaña Dólares permite contar los billetes recibidos.
+- Recepción y administración eligen si el vuelto completo sale del efectivo del turno activo o del saldo acumulado del Pub. El formulario muestra ambos saldos y sugiere una caja que pueda cubrirlo. Cada turno de recepción comienza en cero. Al confirmar se comprueban nuevamente el saldo y la cotización. La reserva, el abono y el movimiento de cambio se guardan juntos. Anular un cobro anula también el egreso de cambio. Los reembolsos de USD se registran en Bs.
+- Migración 020. Antes de actualizar una instalación, cerrar Atatau y copiar la carpeta de datos como indica el README. La migración conserva las referencias e importes históricos y crea el registro de dólares por comprobante.
+- Pasaron las 14 pruebas de backend, la verificación de TypeScript y la compilación. En Chrome con base temporal y cotización de prueba se verificaron el pago desde la hoja y la reserva, la pestaña Dólares y el egreso del Pub. Pendiente de publicación.
+
+## 2026-11-27 — Legibilidad del calendario y los avisos
+
+- La vista de 21 días permite leer los nombres en varias líneas. Las reservas que ocupan una o dos columnas aprovechan el ancho para el nombre y ubican las acciones debajo. Se aumenta el tamaño de la leyenda.
+- Los avisos de formulario tienen más contraste y tamaño. El desglose de tarjeta muestra en filas el total a cobrar, el importe en caja y la comisión del 5 %.
+- Validación con `npm test` (13 pruebas), `npm run check`, `npm run build` y revisión en navegador con una base temporal. Se comprobaron los tres rangos, las acciones de reserva, hoja y extensión, y el desglose de un cobro ficticio. Pendiente de una próxima publicación. Sin migraciones.
+
 ## 2026-11-20 — v1.18.1
 
 - Caja Pub admite ingresos manuales. Se registran en el turno activo y suman al acumulado. Las ventas de inventario siguen ingresando automáticamente. La tarjeta del acumulado aparece solo en Caja Pub.

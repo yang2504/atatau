@@ -66,6 +66,18 @@ export function createApp(db) {
   app.use("/api", users.requireUser);
   app.post("/api/scanner/document", scanDocument);
   app.get("/api/bcb/usd", bcbRateHandler(db));
+  const euroRate = db.prepare("SELECT scaled_rate FROM euro_exchange_rate WHERE id=1");
+  app.get("/api/exchange/eur", bcbRateHandler(db, fetch, "EUR"));
+  app.put("/api/exchange/eur", users.admin, (req, res) => {
+    const scaled_rate = integer(req.body.scaled_rate, "Tipo de cambio del euro", 1, 10_000_000);
+    transaction(db, () => {
+      const before = euroRate.get();
+      db.prepare("INSERT INTO euro_exchange_rate VALUES(1,?) ON CONFLICT(id) DO UPDATE SET scaled_rate=excluded.scaled_rate")
+        .run(scaled_rate);
+      audit(db, req.user, "update", "euro_exchange_rate", 1, before ?? null, { scaled_rate });
+    });
+    res.json({ scaled_rate });
+  });
   const getRate = db.prepare("SELECT scaled_rate FROM lodging_exchange_rate WHERE id=1");
   app.get("/api/lodging-exchange-rate", (req, res) => res.json(getRate.get() ?? { scaled_rate: null }));
   app.put("/api/lodging-exchange-rate", users.admin, (req, res) => {
@@ -86,7 +98,7 @@ export function createApp(db) {
         CASE WHEN u.role='superadmin' AND NOT ? THEN 'Atatau' ELSE COALESCE(a.actor_name,u.name) END AS author
       FROM audit_log a JOIN users u ON u.id=a.user_id
       WHERE a.id<? AND a.entity IN ('reservation','folio','folio_service','folio_payment',
-        'cash_entry','pop_movement','lodging_exchange_rate','shift_schedule','folio_refund')
+        'cash_entry','change_fund_deposit','pop_movement','euro_exchange_rate','lodging_exchange_rate','shift_schedule','folio_refund')
       ORDER BY a.id DESC LIMIT 50`).all(canSeeSuperadmin(req.user), before);
     res.json(rows.map(({ before_json, after_json, ...row }) => ({
       ...row, before: JSON.parse(before_json), after: JSON.parse(after_json),

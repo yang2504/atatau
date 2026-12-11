@@ -6,6 +6,14 @@ export type User = {
   active: number;
   chat_color: string | null;
 };
+export type EuroRate = {
+  scaled_rate: number | null;
+  rate_source: "bcb" | "manual" | null;
+  published_on: string | null;
+  source: string;
+  unavailable: boolean;
+};
+
 export type BcbRate = {
   quote: { rate: string; valid_until: string; fetched_at: string } | null;
   source: string;
@@ -46,6 +54,7 @@ export type Reservation = {
   checked_in_at: string | null;
   checked_out_by_name: string | null;
   lodging_paid_cents: number;
+  lodging_adjustment_cents: number;
   camilo: number;
   folio_balance_cents: number;
   folio_mode: "shared" | "individual";
@@ -59,7 +68,7 @@ export type Reservation = {
   room_assignments: RoomAssignment[];
   added_guests: { id: number; name: string; joined_on: string; unit_id: number; nightly_cents: number }[];
   moves: { day: string; unit_id: number }[];
-  occupancy: { unit_id: number; starts_on: string; ends_on: string }[];
+  occupancy: { unit_id: number; starts_on: string; ends_on: string; slot: string; original_unit_id: number; guest_id: number | null }[];
   guests: { id: number; name: string }[];
 };
 export type Note = {
@@ -103,6 +112,7 @@ export type Folio = {
 };
 export type Payment = {
   service_id?: number | null;
+  charge_adjustment_cents?: number;
   id: number;
   day: string;
   amount_cents: number;
@@ -114,6 +124,7 @@ export type Payment = {
 };
 export type StayPayment = Payment & { folio_cents: number };
 export type FolioEntry = {
+  base_total_cents?: number;
   camilo_cents: number;
   pub_charge?: number;
   service_id: number | null;

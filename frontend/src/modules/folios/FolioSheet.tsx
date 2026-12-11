@@ -1,13 +1,18 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { ErrorBox, Icon, Modal } from "../../components/UI";
 import { addDays, api, daysBetween, shortDate, statusNames, today } from "../../lib/api";
-import { cents, money, paymentMethods, lodgingPaymentMethods } from "../../lib/money";
+import { cents, money, foreignPaymentMethods, paymentMethods, lodgingPaymentMethods } from "../../lib/money";
+import { ForeignPayment, foreignFields } from "../../components/ForeignPayment";
 import { CardCharge } from "../../components/CardCharge";
 import { ReservationStaff } from "../reservations/ReservationStaff";
 import type { Data, Folio, FolioEntry, Payment, StayPayment } from "../../lib/types";
 
 type Refund = { id: number; day: string; payment_id: number; amount_cents: number; folio_cents: number; reason: string; method: string; author: string };
 type FolioDetails = { entries: FolioEntry[]; stay_payments: StayPayment[]; refunds: Refund[] };
+
+function serviceFields(row: FolioEntry) {
+  return { day: row.day, service: row.service, detail: row.detail, total_cents: row.base_total_cents ?? row.total_cents };
+}
 
 export function FolioSheet({
   folio,
@@ -31,12 +36,14 @@ export function FolioSheet({
   const [voiding, setVoiding] = useState<number | null>(null);
   const [removing, setRemoving] = useState<FolioEntry | null>(null);
   const [onlyDue, setOnlyDue] = useState(false);
-  const [showService, setShowService] = useState(false);
+  const [serviceForm, setServiceForm] = useState<FolioEntry | "new" | null>(null);
+  const editingService = serviceForm && serviceForm !== "new" ? serviceForm : null;
   const [payStay, setPayStay] = useState(false);
   const [payFullStay, setPayFullStay] = useState(false);
   const [showRate, setShowRate] = useState(false);
   const [notice, setNotice] = useState("");
   const historyHeading = useRef<HTMLHeadingElement>(null);
+  const chargesHeading = useRef<HTMLHeadingElement>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const path = `/folios/${folio.id}`;
@@ -49,8 +56,8 @@ export function FolioSheet({
     (r) => r.id === folio.reservation_id,
   );
   const locations = data.rooms.flatMap((room) => {
-    const units = room.units.filter((unit) => folio.extra_unit_id ? unit.id === folio.extra_unit_id
-      : reservation?.occupancy.some((span) => span.unit_id === unit.id));
+    const units = room.units.filter((unit) => reservation?.occupancy.some((span) => span.unit_id === unit.id &&
+      (!folio.extra_unit_id || span.guest_id === folio.guest_id)));
     if (!units.length) return [];
     const pax = reservation?.room_assignments.find((item) => item.room_id === room.id)?.pax;
     const detail = room.type === "dorm" ? units.map((unit) => unit.label).join(", ")
@@ -83,14 +90,17 @@ export function FolioSheet({
     const form = event.currentTarget;
     const values = new FormData(form);
     void save(
-      "/services",
+      editingService ? `/services/${editingService.service_id}` : "/services",
       () => ({
         day: values.get("day"),
         service: values.get("service"),
         detail: values.get("detail"),
         total_cents: cents(String(values.get("total"))),
+        expected: editingService ? serviceFields(editingService) : undefined,
       }),
-      () => { form.reset(); setShowService(false); },
+      () => setServiceForm(null),
+      editingService ? "PATCH" : "POST",
+      editingService ? "Servicio actualizado." : "Servicio agregado.",
     );
   }
   function submitPayment(event: FormEvent<HTMLFormElement>) {
@@ -103,6 +113,7 @@ export function FolioSheet({
         lodging_day: payment?.lodging_day,
         service_id: payment?.service_id,
         day: values.get("day"),
+        ...foreignFields(values, paymentMethod),
         method: values.get("method"),
         amount_cents: cents(String(values.get("amount"))),
         expected_balance_cents: payStay ? stayBalance : undefined,
@@ -127,7 +138,8 @@ export function FolioSheet({
     setPayment(null);
     setVoiding(null);
     setRefunding(null);
-    setShowService(false);
+    setServiceForm(null);
+    setRemoving(null);
   }
   function submitRefund(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -143,7 +155,7 @@ export function FolioSheet({
     const canCorrect = record.retained_cents === record.amount_cents;
     return (
       <div className="row-actions">
-        {canCorrect && <button
+        {canCorrect && !record.charge_adjustment_cents && <button
           type="button" className="button secondary compact" disabled={busy}
           onClick={() => {
             closePayment();
@@ -151,10 +163,11 @@ export function FolioSheet({
             setPaymentMethod(record.method);
             setAmountText((record.amount_cents / 100).toFixed(2));
           }}>
-          Editar abono
+          <Icon name="pencil" size={15} /> Editar abono
         </button>}
         {record.method !== "A/C CAMILO" && <button type="button" className="button secondary compact" disabled={busy}
           onClick={() => { closePayment(); setRefundText(""); setRefunding({ payment: record, group }); }}>Reembolsar</button>}
+        {!!record.charge_adjustment_cents && <small>Redondeo del cargo · {money(record.charge_adjustment_cents)}</small>}
         {!canCorrect && <small>Este abono ya tiene reembolsos.</small>}
         {canCorrect && <button type="button" className="text-button" disabled={busy}
           onClick={() => {
@@ -208,22 +221,26 @@ export function FolioSheet({
           hospedaje.
         </p>
       )}
-      {!refunding && !payment && !editing && !payStay && !removing && <ErrorBox message={error} />}
+      {!refunding && !payment && !editing && !payStay && !removing && !serviceForm && <ErrorBox message={error} />}
       <p className="folio-feedback" role="status">{notice}</p>
-      {removing && <Modal title="Quitar consumo del Pub" onClose={() => { if (!busy) setRemoving(null); }}>
+      {removing && <Modal title={removing.pub_charge ? "Eliminar consumo del Pub" : "Eliminar servicio"} className="folio-payment-dialog"
+        onClose={() => { if (!busy) closePayment(); }}>
         <form className="form-stack" onSubmit={(event) => {
           event.preventDefault();
           const values = new FormData(event.currentTarget);
-          void save(`/services/${removing.service_id}/void`, () => ({ reason: values.get("reason") }),
-            () => setRemoving(null), "POST", "Consumo anulado. Se devolvieron las unidades al stock del Pub.");
+          void save(`/services/${removing.service_id}/void`, () => ({ reason: values.get("reason"), expected: serviceFields(removing) }),
+            () => { setRemoving(null); requestAnimationFrame(() => chargesHeading.current?.focus()); }, "POST",
+            removing.pub_charge ? "Consumo eliminado. Las unidades volvieron al stock del Pub." : "Servicio eliminado del saldo de la hoja.");
         }}>
           <ErrorBox message={error} />
-          <p><strong>{removing.detail} · {money(removing.total_cents)}</strong></p>
-          <p>Se quitará el cargo de esta hoja y sus unidades volverán al stock. El historial conservará la anulación.</p>
+          <p className="folio-operation-summary"><strong>{removing.service} · {money(removing.total_cents)}</strong>
+            <span>{shortDate(removing.day, true)} · {removing.detail}</span></p>
+          <p>El saldo de la hoja pasará de <strong>{money(balance)}</strong> a <strong>{money(balance - removing.balance_cents)}</strong>.
+            {removing.pub_charge ? " Las unidades volverán al stock del Pub." : ""}</p>
           <label>Motivo<input name="reason" maxLength={160} required autoFocus /></label>
           <div className="modal-actions">
-            <button type="button" className="button secondary" disabled={busy} onClick={() => setRemoving(null)}>Cancelar</button>
-            <button className="button primary" disabled={busy}>Confirmar y quitar consumo</button>
+            <button type="button" className="button secondary" disabled={busy} onClick={closePayment}>Cancelar</button>
+            <button className="button folio-delete-confirm" disabled={busy}><Icon name="trash" size={16} /> Confirmar eliminación</button>
           </div>
         </form>
       </Modal>}
@@ -232,7 +249,7 @@ export function FolioSheet({
         <section className="folio-movements">
           <div className="folio-toolbar-main">
             <div>
-              <h3>Detalle de cargos</h3>
+              <h3 tabIndex={-1} ref={chargesHeading}>Detalle de cargos</h3>
               <div className="folio-filters" role="group" aria-label="Filtrar cargos">
                 <button type="button" aria-pressed={!onlyDue} onClick={() => setOnlyDue(false)}>Todos ({entries.length})</button>
                 <button type="button" aria-pressed={onlyDue} onClick={() => setOnlyDue(true)}>Con saldo ({dueCount})</button>
@@ -246,7 +263,7 @@ export function FolioSheet({
                   setPayFullStay(true);
                   setAmountText((stayBalance / 100).toFixed(2));
                   setPaymentMethod("");
-                }}>Pagar estadía completa</button>}
+                }}><Icon name="cash" size={16} /> Pagar estadía completa</button>}
               {!cancelled && reservation && !folio.joined_on && <button type="button" className="button secondary compact"
                 disabled={busy} aria-expanded={showRate} onClick={() => { const open = !showRate; closePayment(); setShowRate(open); }}>
                 Ajustar tarifa de hospedaje
@@ -258,15 +275,14 @@ export function FolioSheet({
                   onClick={() => {
                     const open = !payStay;
                     closePayment();
-                    setShowService(false);
                     setPayStay(open);
                     setAmountText("");
                     setPaymentMethod("");
                   }}>
                   {folio.status === "pending" || folio.status === "confirmed" ? "Registrar adelanto" : "Abonar hospedaje"}
                 </button>}
-              {!cancelled && <button type="button" className="button primary compact" aria-expanded={showService}
-                disabled={busy} onClick={() => { const open = !showService; closePayment(); setShowService(open); }}>
+              {!cancelled && <button type="button" className="button secondary compact" aria-haspopup="dialog"
+                disabled={busy} onClick={() => { closePayment(); setServiceForm("new"); }}>
                 <Icon name="plus" size={16} /> Agregar servicio
               </button>}
             </div>
@@ -300,7 +316,7 @@ export function FolioSheet({
             <form className="form-stack" onSubmit={submitRefund}>
             <ErrorBox message={error} />
             <p className="folio-operation-summary"><strong>Disponible para devolver {money(refunding.payment.retained_cents)}</strong>
-              <span>Abono del {shortDate(refunding.payment.day, true)} · Devolución por {refunding.payment.method}</span>
+              <span>Abono del {shortDate(refunding.payment.day, true)} · Devolución por {foreignPaymentMethods.includes(refunding.payment.method) ? "efectivo en Bs" : refunding.payment.method}</span>
             </p>
             {refunding.group && <p>La devolución se aplica desde las últimas partidas del cobro de estadía.</p>}
             <div className="form-grid">
@@ -355,7 +371,7 @@ export function FolioSheet({
                   Medio de pago
                   <select name="method" value={paymentMethod} required onChange={(event) => setPaymentMethod(event.target.value)}>
                     <option value="" disabled>Selecciona cómo se pagó</option>
-                    {(payment?.service_id || editing?.payment.service_id ? paymentMethods : lodgingPaymentMethods).map(
+                    {(payment?.service_id || editing?.payment.service_id ? [...paymentMethods, ...foreignPaymentMethods] : lodgingPaymentMethods).map(
                       (method) => (
                         <option key={method}>{method}</option>
                       ),
@@ -369,8 +385,10 @@ export function FolioSheet({
               </div>}
               {!editing && base > (payment?.balance_cents ?? stayBalance) && <ErrorBox message="El importe supera el saldo pendiente." />}
               {!editing && base > 0 && base <= (payment?.balance_cents ?? stayBalance) && <p>
-                Saldo después del abono · <strong>{money((payment?.balance_cents ?? stayBalance) - base)}</strong>
+                {paymentMethod === "Dólares" ? "Saldo al cubrir el importe indicado" : "Saldo después del abono"} · <strong>{money((payment?.balance_cents ?? stayBalance) - base)}</strong>
               </p>}
+              {foreignPaymentMethods.includes(paymentMethod) && <ForeignPayment key={paymentMethod} method={paymentMethod} base={base} replacing={editing?.payment.id}
+                canRoundCharge={!editing && base === (payment?.balance_cents ?? stayBalance)} />}
               {paymentMethod === "Tarjeta" && <CardCharge base={base} />}
               <div className="modal-actions">
                 <button
@@ -387,18 +405,21 @@ export function FolioSheet({
             </form>
             </Modal>
           )}
-          {showService && (
-            <form className="form-stack folio-form" onSubmit={submitService}>
-              <h3>Agregar servicio</h3>
+          {serviceForm && <Modal title={editingService ? "Editar servicio" : "Agregar servicio"} className="folio-payment-dialog"
+            onClose={() => { if (!busy) closePayment(); }}>
+            <form className="form-stack" onSubmit={submitService}>
+              <ErrorBox message={error} />
+              {editingService && editingService.paid_cents > 0 && <p className="form-note">Ya se abonaron {money(editingService.paid_cents)} a este servicio.</p>}
               <div className="form-grid">
                 <label>
                   Fecha del servicio
-                  <input name="day" type="date" defaultValue={today()} required />
+                  <input name="day" type="date" defaultValue={editingService?.day ?? today()} required />
                 </label>
                 <label>
                   Servicio
                   <input
                     name="service"
+                    defaultValue={editingService?.service}
                     placeholder="Ej. Lavandería"
                     maxLength={80}
                     required
@@ -407,12 +428,13 @@ export function FolioSheet({
                 </label>
                 <label>
                   Detalle
-                  <input name="detail" maxLength={500} required />
+                  <input name="detail" maxLength={500} defaultValue={editingService?.detail} required />
                 </label>
                 <label>
                   Total (Bs)
                   <input
                     name="total"
+                    defaultValue={editingService ? (serviceFields(editingService).total_cents / 100).toFixed(2) : undefined}
                     inputMode="decimal"
                     pattern="[0-9]{1,7}([.,][0-9]{1,2})?"
                     required
@@ -421,10 +443,10 @@ export function FolioSheet({
               </div>
               <div className="modal-actions">
                 <button type="button" className="button secondary" onClick={closePayment} disabled={busy}>Cancelar</button>
-                <button className="button primary" disabled={busy}>Registrar servicio</button>
+                <button className="button primary" disabled={busy}>{editingService ? "Guardar cambios" : "Registrar servicio"}</button>
               </div>
             </form>
-          )}
+          </Modal>}
           {!entries.length ? <p className="muted">Aún no hay cargos en esta hoja.</p> :
           !visibleEntries?.length ? <p className="muted">Todos los cargos están al día.</p> :
           <table className="folio-table" role="table" aria-label="Cargos de la hoja">
@@ -434,17 +456,26 @@ export function FolioSheet({
                 <th role="columnheader" scope="col">Total</th>
                 <th role="columnheader" scope="col">Abonado</th>
                 <th role="columnheader" scope="col">Saldo</th>
-                <th role="columnheader" scope="col">Responsables</th>
                 <th role="columnheader" scope="col">Acciones</th>
               </tr>
             </thead>
             <tbody role="rowgroup">
               {visibleEntries.map((row) => {
                 const cashiers = row.cashiers;
+                const context = `${row.service} del ${shortDate(row.day, true)}`;
+                const abonar = !cancelled && row.balance_cents > 0 && <button type="button" className="folio-row-action"
+                  disabled={busy} aria-label={`Abonar ${context}`} onClick={() => {
+                    closePayment();
+                    setPayment(row);
+                    setAmountText((row.balance_cents / 100).toFixed(2));
+                    setPaymentMethod("");
+                  }}><Icon name="cash" size={17} /> Abonar</button>;
                 return <tr role="row" key={row.lodging_day ?? row.service_id}>
                   <td role="cell" className="folio-charge-name">
                     <strong>{row.service}</strong>
                     <small className="cell-sub">{shortDate(row.day, true)} · {row.detail}</small>
+                    {row.author && <small className="cell-sub">Registró {row.author}</small>}
+                    {!!cashiers.length && <small className="cell-sub">Cobró {cashiers.join(", ")}</small>}
                   </td>
                   <td role="cell" className="folio-amount" data-label="Total">{money(row.total_cents)}</td>
                   <td role="cell" className="folio-amount" data-label="Abonado">
@@ -455,33 +486,18 @@ export function FolioSheet({
                     <strong>{row.balance_cents === 0 && row.camilo_cents > 0 ? "A/C CAMILO" : money(row.balance_cents)}</strong>
                     <small className="cell-sub">{row.balance_cents > 0 ? "Pendiente de pago" : row.camilo_cents > 0 ? "Hospedaje cubierto" : row.total_cents === 0 ? "Sin cargo" : "Pagado"}</small>
                   </td>
-                  <td role="cell" className="folio-operators">
-                    {row.author && <span className="folio-operator">Registro · {row.author}</span>}
-                    {!!cashiers.length && <span className="folio-operator">Abono · {cashiers.join(", ")}</span>}
-                    {!row.author && !cashiers.length && "—"}
-                  </td>
                   <td role="cell" className="folio-charge-actions">
-                    {!!row.pub_charge && <button type="button" className="button secondary compact"
-                      disabled={busy || row.paid_cents > 0} title={row.paid_cents > 0 ? "Reembolsa o anula primero los abonos del consumo." : undefined}
-                      onClick={() => { closePayment(); setRemoving(row); }}>
-                      Quitar consumo
-                    </button>}
-                    {!cancelled && row.balance_cents > 0 && (
-                      <button
-                        type="button"
-                        className="button secondary compact"
-                        aria-label={`Abonar ${row.service} del ${shortDate(row.day, true)}`}
-                        disabled={busy}
-                        onClick={() => {
-                          closePayment();
-                          setPayment(row);
-                          setAmountText((row.balance_cents / 100).toFixed(2));
-                          setPaymentMethod("");
-                        }}
-                      >
-                        Registrar abono
-                      </button>
-                    )}
+                    {row.service_id !== null ? <details className="folio-service-actions">
+                      <summary aria-label={`Acciones de ${context}`}>Acciones <Icon name="chevron" size={15} /></summary>
+                      <div className="folio-action-list">
+                        {!row.pub_charge && !cancelled && <button type="button" className="folio-row-action" disabled={busy}
+                          onClick={() => { closePayment(); setServiceForm(row); }}><Icon name="pencil" size={17} /> Editar</button>}
+                        {abonar}
+                        <button type="button" className="folio-row-action danger" disabled={busy || row.paid_cents > 0}
+                          onClick={() => { closePayment(); setRemoving(row); }}><Icon name="trash" size={17} /> Eliminar</button>
+                      </div>
+                      {row.paid_cents > 0 && <small className="cell-sub">Para eliminar este cargo, abre «Gestionar abonos» y reembolsa o anula lo abonado.</small>}
+                    </details> : abonar}
                     {row.payments.length > 0 && (
                       <details className="payment-history">
                         <summary>Gestionar abonos ({row.payments.length})</summary>

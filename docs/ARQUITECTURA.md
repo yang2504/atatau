@@ -49,13 +49,19 @@ El alta y la edición de grupos envían `room_assignments` con `room_id`, `pax` 
 
 ## Contratos API
 
+`POST /api/cash` admite `cash_box: "reserve"` para registrar efectivo en Bs en Caja Chica después del aporte inicial del superadministrador. La migración 025 conserva los identificadores y turnos de los movimientos existentes. Los nuevos movimientos de Caja Chica son acumulados y se guardan con autor y sin turno. El alta, la corrección y la anulación validan en la misma transacción cualquier reducción de saldo. `GET /api/cash/change-fund` devuelve el saldo acumulado y el historial, incluidos ingresos, egresos, vueltos y anulaciones.
+
+`PUT /api/reservations/:id` acepta `bed_change` con `day` (hoy en Bolivia) y `changes`, una lista de objetos con `slot`, `from` y `to`. Cada tramo de `occupancy` identifica su plaza estable con `slot`, la asignación inicial con `original_unit_id` y al huésped incorporado, si corresponde, con `guest_id`. La migración 024 aplica estos cambios sobre los tramos de ocupación. La actualización valida la cama de origen y la disponibilidad del destino dentro de la misma transacción que registra la auditoría.
+
 `GET /api/cash/camilo?month=AAAA-MM` requiere sesión de cualquier rol y devuelve `estimated_cents` y `reservations` con el detalle en Bs por mes de registro del abono. El método `A/C CAMILO` cubre exclusivamente hospedaje: participa en el saldo de la hoja y las noches cubiertas, pero queda fuera del libro de ingresos/egresos de Caja. El estimado suma importes vigentes retenidos y no concilia transferencias recibidas del intermediario. Los reembolsos de ese método se rechazan; las correcciones y anulaciones conservan la auditoría y actualizan el estimado. Las cancelaciones de reservas conservan esos registros hasta corregirlos o anularlos explícitamente.
 
 La migración 019 reconstruye `folio_payments` para ampliar la restricción de medios y limitar Camilo al hospedaje, conserva claves, turnos, índices y referencias, recrea `folio_payment_balances` y comprueba `foreign_key_check` dentro de la transacción. Respaldar con la aplicación detenida antes de migrar.
 
 `GET /api/reservations` añade `camilo` (existe cobertura vigente del intermediario) y `folio_balance_cents`, suma de cargos pendientes de todas las hojas de la reserva, calculada por las mismas reglas del detalle. El frontend usa ese saldo para el botón rojo de la hoja y mantiene el acceso a cuentas individuales.
 
-`POST /api/folios/:id/services/:serviceId/void` permite a todos los roles autenticados anular un consumo vinculado al Pub con motivo obligatorio. La migración 018 añade `folio_services.voided`; el cargo y su venta conservan sus identificadores. En una sola transacción valida pertenencia y ausencia de abonos retenidos, anula el cargo, restaura el stock y crea un movimiento de entrada y auditoría. No permite repetir la anulación ni abonar el cargo anulado. El historial del Pub marca la venta como anulada.
+`POST /api/folios/:id/services/:serviceId/void` permite a los roles autenticados eliminar de la deuda un servicio manual o un consumo del Pub con motivo obligatorio. La transacción valida la hoja y los abonos retenidos, marca el cargo como anulado y registra la auditoría. Para consumos del Pub también repone el stock y registra su movimiento de entrada. La operación reutiliza la columna `folio_services.voided` de la migración 018.
+
+`PATCH /api/folios/:id/services/:serviceId` edita la fecha, nombre, detalle y precio base de un servicio manual vigente. Recibe los cuatro valores originales en `expected` para detectar cambios concurrentes. La validación respeta los abonos retenidos y los ajustes de redondeo. La hoja expone el precio original en `base_total_cents` y el importe con ajustes en `total_cents`.
 
 Los productos del Pub guardan una foto JPEG por producto en `pop_product_photos`. El catálogo devuelve su revisión y la imagen se sirve por `GET /api/pub/:id/photo`. En una venta a cuenta, el movimiento se vincula a un servicio de la hoja en la misma transacción que descuenta el stock. Solo los pagos y devoluciones de ese servicio se contabilizan en Caja Pub.
 

@@ -9,9 +9,58 @@ import {
   text,
 } from "../core/validation.js";
 import { lodgingShare, MAX_NIGHTLY_CENTS, nightDates, nightRates } from "./lodging.js";
-import { lodgingPaymentMethods, cardSurcharge, localDay } from "../core/charges.js";
+import { lodgingPaymentMethods, foreignPaymentMethods, cardSurcharge, localDay } from "../core/charges.js";
 import { canSeeSuperadmin } from "./users.js";
 import { turnFor } from "./shifts.js";
+
+import { euroPaymentRate, paymentRate } from "./bcb.js";
+import { changeBox } from "./cash.js";
+
+function foreignReceipt(db, body) {
+  if (!foreignPaymentMethods.includes(body.method)) return null;
+  const rate = body.method === "Euros"
+    ? euroPaymentRate(db)?.scaled_rate
+    : paymentRate(db)?.scaled_rate;
+  if (!rate || rate !== body.scaled_rate) fail("Revisa el tipo de cambio y vuelve a abrir el cobro.", 409);
+  const received = integer(body.foreign_cents ?? body.usd_cents, "Importe recibido en moneda extranjera", 1, 100_000_000);
+  const converted = Number((BigInt(received) * BigInt(rate) + 5000n) / 10000n);
+  const agreed = body.agreed_cents == null ? converted : integer(body.agreed_cents, "Equivalente acordado", 100, 100_000_000);
+  if (body.agreed_cents != null && agreed % 100 !== 0) fail("El equivalente acordado debe estar en bolivianos enteros.");
+  const changeRounding = choice(body.change_rounding ?? "exact", ["exact", "down", "up"], "Redondeo del vuelto");
+  return { rate, received, converted, agreed, changeRounding };
+}
+
+function chargeAdjustment(body, amount, balance, receipt) {
+  const rounding = choice(body.charge_rounding ?? "exact", ["exact", "down", "up"], "Redondeo del cargo");
+  if (rounding === "exact") return 0;
+  if (!receipt || amount !== balance) fail("El redondeo del cargo requiere cobrar el saldo completo.");
+  const rounded = rounding === "up" ? Math.ceil(amount / 100) * 100 : Math.floor(amount / 100) * 100;
+  if (!rounded) fail("El cargo redondeado debe ser mayor a cero.");
+  return rounded - amount;
+}
+
+function roundedPaymentAmount(body, amount, receipt) {
+  if (receipt && body.agreed_cents != null && receipt.agreed < amount)
+    return receipt.agreed;
+  if (body.round_usd_down !== true) return amount;
+  if (body.method !== "Dólares" || !receipt ||
+      receipt.received !== Math.floor(amount * 100 / receipt.rate) * 100)
+    fail("El redondeo hacia abajo debe usar el importe en dólares enteros calculado para este cobro.");
+  if (receipt.converted < 1) fail("El abono redondeado debe cubrir al menos un centavo de boliviano.");
+  return Math.min(amount, receipt.converted);
+}
+
+function recordForeign(db, id, body, amount, turnId, receipt) {
+  if (!receipt) return;
+  const { rate, received, converted, agreed, changeRounding } = receipt;
+  const exact = agreed - amount;
+  if (exact < 0) fail("El importe recibido no cubre el importe del cobro.");
+  const change = changeRounding === "up" ? Math.ceil(exact / 100) * 100
+    : changeRounding === "down" ? Math.floor(exact / 100) * 100 : exact;
+  const box = changeBox(db, turnId, change, body.change_box);
+  db.prepare(`INSERT INTO foreign_receipts(payment_id,foreign_cents,scaled_rate,converted_cents,change_cents,change_box,agreed_cents)
+    VALUES(?,?,?,?,?,?,?)`).run(id, received, rate, converted, change, box, agreed === converted ? null : agreed);
+}
 
 const folioQuery = `SELECT f.*, r.guest_name,r.pax,r.check_in,r.check_out,r.status,
   r.folio_mode,r.nightly_cents,r.arrival_time,p.name AS platform_name,
@@ -25,12 +74,12 @@ function paymentDetails(body) {
   return { day: date(body.day), method: choice(body.method, lodgingPaymentMethods, "Medio de pago") };
 }
 
-function insertPayment(db, user, folioId, row, { day, method }, amount, surcharge, groupId = null, turnId = turnFor(db, user)) {
+function insertPayment(db, user, folioId, row, { day, method }, amount, surcharge, groupId = null, turnId = turnFor(db, user), adjustment = 0) {
   if (method === "A/C CAMILO" && !row.lodging_day) fail("A/C CAMILO solo cubre hospedaje.");
   const result = db.prepare(`INSERT INTO folio_payments
-    (folio_id,lodging_day,service_id,day,amount_cents,method,user_id,surcharge_cents,group_id,turn_id)
-    VALUES(?,?,?,?,?,?,?,?,?,?)`).run(folioId, row.lodging_day, row.service_id, day,
-    amount, method, user.id, surcharge, groupId, turnId);
+    (folio_id,lodging_day,service_id,day,amount_cents,method,user_id,surcharge_cents,group_id,turn_id,charge_adjustment_cents)
+    VALUES(?,?,?,?,?,?,?,?,?,?,?)`).run(folioId, row.lodging_day, row.service_id, day,
+    amount, method, user.id, surcharge, groupId, turnId, adjustment);
   return Number(result.lastInsertRowid);
 }
 
@@ -41,14 +90,16 @@ export function reservationFolioBalance(db, reservationId) {
 
 function paymentSnapshot(db, id, group = false) {
   const payment = db.prepare(`SELECT id,folio_id,lodging_day,service_id,day,amount_cents,
-    method,voided,surcharge_cents,group_id,turn_id FROM folio_payments WHERE id=?`).get(id);
+    method,voided,surcharge_cents,group_id,turn_id,charge_adjustment_cents FROM folio_payments WHERE id=?`).get(id);
+  if (foreignPaymentMethods.includes(payment.method)) Object.assign(payment, db.prepare("SELECT * FROM foreign_receipts WHERE payment_id=?").get(id));
   if (!group) return payment;
   const { folio_id, lodging_day, service_id, ...receipt } = payment;
-  const applications = db.prepare(`SELECT folio_id, SUM(amount_cents) AS amount_cents
+  const applications = db.prepare(`SELECT folio_id, SUM(amount_cents) AS amount_cents, SUM(charge_adjustment_cents) AS charge_adjustment_cents
     FROM folio_payments WHERE group_id=? GROUP BY folio_id ORDER BY folio_id`).all(id);
   return {
     ...receipt,
     amount_cents: applications.reduce((sum, row) => sum + row.amount_cents, 0),
+    charge_adjustment_cents: applications.reduce((sum, row) => sum + row.charge_adjustment_cents, 0),
     applications,
   };
 }
@@ -63,7 +114,7 @@ function entries(db, folio, full = 0) {
   const rows = db
     .prepare(
       `SELECT s.id AS service_id, NULL AS lodging_day, s.day, s.service,
-    s.detail, s.total_cents, EXISTS(SELECT 1 FROM pop_movements m WHERE m.folio_service_id=s.id) AS pub_charge,
+    s.detail, s.total_cents, s.total_cents AS base_total_cents, EXISTS(SELECT 1 FROM pop_movements m WHERE m.folio_service_id=s.id) AS pub_charge,
     CASE WHEN u.role='superadmin' AND NOT ? THEN 'Atatau' ELSE u.name END AS author
     FROM folio_services s JOIN users u ON u.id=s.user_id WHERE s.folio_id=? AND s.voided=0`,
     )
@@ -94,7 +145,7 @@ function entries(db, folio, full = 0) {
   }
   const payments = db
     .prepare(
-      `SELECT p.id,p.lodging_day,p.service_id,p.day,p.amount_cents,p.retained_cents,p.method,p.voided,p.surcharge_cents,p.group_id,
+      `SELECT p.id,p.lodging_day,p.service_id,p.day,p.amount_cents,p.retained_cents,p.charge_adjustment_cents,p.method,p.voided,p.surcharge_cents,p.group_id,
         CASE WHEN u.role='superadmin' AND NOT ? THEN 'Atatau' ELSE u.name END AS author
       FROM folio_payment_balances p
     JOIN users u ON u.id=p.user_id WHERE p.folio_id=? ORDER BY p.id`,
@@ -111,12 +162,14 @@ function entries(db, folio, full = 0) {
         (sum, p) => sum + (p.voided ? 0 : p.retained_cents),
         0,
       );
+      const adjustment = matching.reduce((sum, p) => sum + (p.voided ? 0 : p.charge_adjustment_cents), 0);
       return {
         ...row,
+        total_cents: row.total_cents + adjustment,
         payments: matching,
         paid_cents: paid,
         camilo_cents: matching.reduce((sum, p) => sum + (!p.voided && p.method === "A/C CAMILO" ? p.retained_cents : 0), 0),
-        balance_cents: row.total_cents - paid,
+        balance_cents: row.total_cents + adjustment - paid,
       };
     });
 }
@@ -156,7 +209,7 @@ export function setNightlyRates(db, reservation, start, end, rate) {
 
 export function recordStayPayment(db, reservationId, body, user, expectedBalance = null, folioIds = null) {
   const details = paymentDetails(body);
-  const amount = integer(body.amount_cents, "Importe", 1, MAX_STAY_CENTS);
+  const requestedAmount = integer(body.amount_cents, "Importe", 1, MAX_STAY_CENTS);
   const folios = db.prepare(`${folioQuery} WHERE f.reservation_id=? ORDER BY f.id`).all(reservationId)
     .filter((folio) => folioIds === null || folioIds.includes(folio.id));
   const nights = folios.flatMap((folio) => entries(db, folio)
@@ -166,24 +219,33 @@ export function recordStayPayment(db, reservationId, body, user, expectedBalance
   const balance = nights.reduce((sum, { row }) => sum + row.balance_cents, 0);
   if (expectedBalance !== null && expectedBalance !== balance)
     fail("El saldo del hospedaje cambió. Revisa la reserva antes de registrar el cobro.", 409);
-  if (amount > balance) fail("El abono supera el saldo del hospedaje.", 409);
-  if (body.full_stay === true && amount !== balance)
+  if (requestedAmount > balance) fail("El abono supera el saldo del hospedaje.", 409);
+  if (body.full_stay === true && requestedAmount !== balance)
     fail("El pago completo debe cubrir todo el saldo de hospedaje.", 409);
+  const receipt = foreignReceipt(db, body);
+  const adjustment = chargeAdjustment(body, requestedAmount, balance, receipt);
+  const amount = roundedPaymentAmount(body, requestedAmount + adjustment, receipt);
+  const adjustedNight = adjustment ? nights.find(({ row }) => row.balance_cents + adjustment > 0) : null;
+  if (adjustment && (!adjustedNight || amount !== requestedAmount + adjustment))
+    fail("El ajuste del cargo requiere cubrir todo el importe redondeado.");
 
   const turnId = turnFor(db, user);
   let groupId = null;
   let remaining = amount;
-  for (const { folioId, row } of nights) {
+  for (const night of nights) {
+    const { folioId, row } = night;
     if (!remaining) break;
-    const applied = Math.min(remaining, row.balance_cents);
+    const nightAdjustment = night === adjustedNight ? adjustment : 0;
+    const applied = Math.min(remaining, row.balance_cents + nightAdjustment);
     const id = insertPayment(db, user, folioId, row, details, applied,
-      groupId === null ? cardSurcharge(amount, details.method) : 0, groupId, turnId);
+      groupId === null ? cardSurcharge(amount, details.method) : 0, groupId, turnId, nightAdjustment);
     if (groupId === null) {
       groupId = id;
       db.prepare("UPDATE folio_payments SET group_id=? WHERE id=?").run(id, id);
     }
     remaining -= applied;
   }
+  recordForeign(db, groupId, body, amount, turnId, receipt);
   audit(db, user, "create_stay_payment", "folio_payment", groupId, null, paymentSnapshot(db, groupId, true));
   return groupId;
 }
@@ -194,6 +256,7 @@ function stayPayments(db, folioId, full) {
       (SELECT SUM(amount_cents) FROM folio_payments WHERE group_id=p.group_id) AS amount_cents,
       (SELECT SUM(retained_cents) FROM folio_payment_balances WHERE group_id=p.group_id) AS retained_cents,
       leader.surcharge_cents,
+      (SELECT SUM(charge_adjustment_cents) FROM folio_payments WHERE group_id=p.group_id) AS charge_adjustment_cents,
       CASE WHEN u.role='superadmin' AND NOT ? THEN 'Atatau' ELSE u.name END AS author
     FROM folio_payments p JOIN folio_payments leader ON leader.id=p.group_id
     JOIN users u ON u.id=leader.user_id WHERE p.folio_id=?
@@ -208,6 +271,21 @@ function activePayment(db, folioId, id, group) {
   return payment;
 }
 
+function activeService(db, folioId, id, expected) {
+  const service = db.prepare("SELECT * FROM folio_services WHERE id=? AND folio_id=? AND voided=0").get(id, folioId);
+  if (!service) fail("Cargo vigente inexistente.", 404);
+  if (expected !== undefined && ["day", "service", "detail", "total_cents"].some((key) => expected?.[key] !== service[key]))
+    fail("El servicio cambió. Vuelve a abrir la hoja para revisar el cargo actual.", 409);
+  return service;
+}
+
+function serviceFields(body) {
+  return {
+    day: date(body.day), service: text(body.service, "Servicio", 80), detail: text(body.detail, "Detalle", 500),
+    total_cents: integer(body.total_cents, "Total", 1, MAX_NIGHTLY_CENTS),
+  };
+}
+
 export function folioModule(db) {
   const router = Router();
   router.post("/:id/services/:serviceId/void", (req, res) => {
@@ -215,15 +293,17 @@ export function folioModule(db) {
       const folio = findFolio(db, integer(Number(req.params.id), "Hoja"));
       const id = integer(Number(req.params.serviceId), "Cargo");
       const reason = text(req.body.reason, "Motivo", 160);
-      const before = db.prepare("SELECT * FROM folio_services WHERE id=? AND folio_id=? AND voided=0").get(id, folio.id);
-      if (!before) fail("Cargo vigente inexistente.", 404);
+      const before = activeService(db, folio.id, id, req.body.expected);
       const movement = db.prepare("SELECT * FROM pop_movements WHERE folio_service_id=?").get(id);
-      if (!movement) fail("Solo se pueden quitar consumos vinculados al Pub.", 409);
       if (db.prepare("SELECT 1 FROM folio_payment_balances WHERE service_id=? AND voided=0 AND retained_cents>0").get(id))
-        fail("El consumo tiene abonos. Registra primero su reembolso completo o solicita su anulación.", 409);
+        fail("Este cargo tiene abonos. Reembolsa el dinero recibido o anula el abono si se registró por error.", 409);
+      db.prepare("UPDATE folio_services SET voided=1 WHERE id=?").run(id);
+      if (!movement) {
+        audit(db, req.user, "void", "folio_service", id, before, { ...before, voided: 1, reason });
+        return;
+      }
       const product = db.prepare("SELECT stock FROM pop_products WHERE id=?").get(movement.product_id);
       if (product.stock + movement.quantity > 1_000_000) fail("La devolución supera el límite de stock.", 409);
-      db.prepare("UPDATE folio_services SET voided=1 WHERE id=?").run(id);
       db.prepare("UPDATE pop_products SET stock=stock+? WHERE id=?").run(movement.quantity, movement.product_id);
       const restored = Number(db.prepare(`INSERT INTO pop_movements(product_id,day,kind,quantity,detail,user_id)
         VALUES(?,?,'in',?,?,?)`).run(movement.product_id, localDay(), movement.quantity,
@@ -259,7 +339,7 @@ export function folioModule(db) {
     const rows = db.prepare(`
       SELECT listed.*,room.id AS room_id,room.name AS room_name,room.type AS room_type,
         (SELECT json_group_array(DISTINCT substr(s.day,1,7)) FROM folio_services s
-          WHERE s.folio_id=listed.id) AS service_months,
+          WHERE s.folio_id=listed.id AND s.voided=0) AS service_months,
         (SELECT json_group_array(DISTINCT substr(movement.day,1,7)) FROM (
           SELECT p.day FROM folio_payments p JOIN folios sibling ON sibling.id=p.folio_id
             WHERE sibling.reservation_id=listed.reservation_id
@@ -298,7 +378,7 @@ export function folioModule(db) {
         .map((payment) => payment.author))],
       payments: row.payments.filter((payment) => payment.group_id === null),
     }));
-    const refunds = db.prepare(`SELECT r.id,r.day,r.payment_id,r.amount_cents,r.reason,p.method,
+    const refunds = db.prepare(`SELECT r.id,r.day,r.payment_id,r.amount_cents,r.reason,CASE WHEN r.cash_box IS NULL THEN p.method ELSE 'Efectivo' END AS method,
       SUM(a.amount_cents) AS folio_cents,
       CASE WHEN u.role='superadmin' AND NOT ? THEN 'Atatau' ELSE u.name END AS author
       FROM folio_refunds r JOIN folio_refund_allocations a ON a.refund_id=r.id
@@ -320,28 +400,45 @@ export function folioModule(db) {
     res.status(201).json({ id });
   });
   router.post("/:id/services", (req, res) => {
-    const folio = findFolio(db, integer(Number(req.params.id), "Hoja"));
-    if (folio.status === "cancelled") fail("La reserva está cancelada.", 409);
-    const day = date(req.body.day);
-    const service = text(req.body.service, "Servicio", 80);
-    const detail = text(req.body.detail, "Detalle", 500);
-    const total = integer(req.body.total_cents, "Total", 1, MAX_NIGHTLY_CENTS);
+    const fields = serviceFields(req.body);
     const id = transaction(db, () => {
+      const folio = findFolio(db, integer(Number(req.params.id), "Hoja"));
+      if (folio.status === "cancelled") fail("La reserva está cancelada.", 409);
       const id = Number(
         db
           .prepare(
             `INSERT INTO folio_services(folio_id,day,service,detail,total_cents,user_id)
         VALUES(?,?,?,?,?,?)`,
           )
-          .run(folio.id, day, service, detail, total, req.user.id)
+          .run(folio.id, fields.day, fields.service, fields.detail, fields.total_cents, req.user.id)
           .lastInsertRowid,
       );
       audit(db, req.user, "create", "folio_service", id, null, {
-        folio_id: folio.id, day, service, detail, total_cents: total,
+        folio_id: folio.id, ...fields,
       });
       return id;
     });
     res.status(201).json({ id });
+  });
+  router.patch("/:id/services/:serviceId", (req, res) => {
+    transaction(db, () => {
+      const folio = findFolio(db, integer(Number(req.params.id), "Hoja"));
+      if (folio.status === "cancelled") fail("La reserva está cancelada.", 409);
+      const id = integer(Number(req.params.serviceId), "Servicio");
+      const before = activeService(db, folio.id, id, req.body.expected ?? null);
+      if (db.prepare("SELECT 1 FROM pop_movements WHERE folio_service_id=?").get(id))
+        fail("Para corregir una venta del Pub, elimina el consumo y registra la venta correcta.", 409);
+      const fields = serviceFields(req.body);
+      const { paid, adjustment } = db.prepare(`SELECT COALESCE(SUM(retained_cents),0) AS paid,
+        COALESCE(SUM(charge_adjustment_cents),0) AS adjustment FROM folio_payment_balances
+        WHERE service_id=? AND voided=0`).get(id);
+      if (fields.total_cents + adjustment < paid)
+        fail("El nuevo total quedaría por debajo de lo abonado. Revisa los abonos del servicio.", 409);
+      db.prepare("UPDATE folio_services SET day=?,service=?,detail=?,total_cents=? WHERE id=?")
+        .run(fields.day, fields.service, fields.detail, fields.total_cents, id);
+      audit(db, req.user, "update", "folio_service", id, before, { ...before, ...fields });
+    });
+    res.json({ ok: true });
   });
   router.post("/:id/payments", (req, res) => {
     const folioId = integer(Number(req.params.id), "Hoja");
@@ -353,7 +450,7 @@ export function folioModule(db) {
       req.body.lodging_day == null ? null : date(req.body.lodging_day);
     if ((serviceId === null) === (lodgingDay === null))
       fail("Selecciona un solo cargo.");
-    const amount = integer(
+    const requestedAmount = integer(
       req.body.amount_cents,
       "Abono",
       1,
@@ -361,22 +458,29 @@ export function folioModule(db) {
     );
     const details = paymentDetails(req.body);
     const { method } = details;
-    const surcharge = cardSurcharge(amount, method);
-    const id = transaction(db, () => {
+    const receivedPayment = transaction(db, () => {
       const folio = findFolio(db, folioId);
       if (folio.status === "cancelled") fail("La reserva está cancelada.", 409);
       const row = entries(db, folio).find(
         (row) => row.service_id === serviceId && row.lodging_day === lodgingDay,
       );
       if (!row) fail("Cargo inexistente.", 404);
-      if (amount > row.balance_cents)
+      if (requestedAmount > row.balance_cents)
         fail("El abono supera el saldo del cargo.", 409);
-      const id = insertPayment(db, req.user, folio.id, row, details, amount, surcharge);
+      const receipt = foreignReceipt(db, req.body);
+      const adjustment = chargeAdjustment(req.body, requestedAmount, row.balance_cents, receipt);
+      const amount = roundedPaymentAmount(req.body, requestedAmount + adjustment, receipt);
+      if (adjustment && amount !== requestedAmount + adjustment)
+        fail("El ajuste del cargo requiere cubrir todo el importe redondeado.");
+      const surcharge = cardSurcharge(amount, method);
+      const turnId = turnFor(db, req.user);
+      const id = insertPayment(db, req.user, folio.id, row, details, amount, surcharge, null, turnId, adjustment);
+      recordForeign(db, id, req.body, amount, turnId, receipt);
       audit(db, req.user, "create", "folio_payment", id, null, paymentSnapshot(db, id));
-      return id;
+      const received = method === "A/C CAMILO" ? 0 : amount;
+      return { id, cash_cents: received, surcharge_cents: surcharge, collected_cents: received + surcharge };
     });
-    const received = method === "A/C CAMILO" ? 0 : amount;
-    res.status(201).json({ id, cash_cents: received, surcharge_cents: surcharge, collected_cents: received + surcharge });
+    res.status(201).json(receivedPayment);
   });
   function voidPayment(req, res, group) {
     const folioId = integer(Number(req.params.id), "Hoja");
@@ -399,16 +503,17 @@ export function folioModule(db) {
       const payment = activePayment(db, folioId, paymentId, group);
       checkRefunds(paymentId);
       const before = paymentSnapshot(db, paymentId, group);
+      if (before.charge_adjustment_cents) fail("Para corregir este cobro con un cargo redondeado, anúlalo y vuelve a registrarlo.", 409);
       const details = paymentDetails(req.body);
-      const amount = integer(req.body.amount_cents, "Abono", 1, group ? MAX_STAY_CENTS : MAX_NIGHTLY_CENTS);
+      const requestedAmount = integer(req.body.amount_cents, "Abono", 1, group ? MAX_STAY_CENTS : MAX_NIGHTLY_CENTS);
       if (req.body.expected_method !== undefined && req.body.expected_method !== before.method)
         fail("El medio de pago cambió. Vuelve a abrir la hoja antes de corregirlo.", 409);
-      if (details.day === before.day && amount === before.amount_cents) {
+      if (!foreignPaymentMethods.includes(before.method) && !foreignPaymentMethods.includes(details.method) && details.day === before.day && requestedAmount === before.amount_cents) {
         if (details.method === before.method) return paymentId;
         if (details.method === "A/C CAMILO" && !payment.lodging_day) fail("A/C CAMILO solo cubre hospedaje.");
         if (group) db.prepare("UPDATE folio_payments SET method=? WHERE group_id=?").run(details.method, paymentId);
         db.prepare("UPDATE folio_payments SET method=?,surcharge_cents=? WHERE id=?")
-          .run(details.method, cardSurcharge(amount, details.method), paymentId);
+          .run(details.method, cardSurcharge(requestedAmount, details.method), paymentId);
         audit(db, req.user, "replace", "folio_payment", paymentId, before, paymentSnapshot(db, paymentId, group));
         return paymentId;
       }
@@ -424,11 +529,17 @@ export function folioModule(db) {
       }
       const row = entries(db, folio).find((row) =>
         row.service_id === payment.service_id && row.lodging_day === payment.lodging_day);
-      if (!row || amount > row.balance_cents) fail("El abono supera el saldo del cargo.", 409);
+      if (!row || requestedAmount > row.balance_cents) fail("El abono supera el saldo del cargo.", 409);
+      const receipt = foreignReceipt(db, req.body);
+      const adjustment = chargeAdjustment(req.body, requestedAmount, row.balance_cents, receipt);
+      const amount = roundedPaymentAmount(req.body, requestedAmount + adjustment, receipt);
+      if (adjustment && amount !== requestedAmount + adjustment)
+        fail("El ajuste del cargo requiere cubrir todo el importe redondeado.");
       const replacement = insertPayment(db, req.user, folioId, row, details, amount,
         amount === payment.amount_cents && details.method === payment.method
           ? payment.surcharge_cents
-          : cardSurcharge(amount, details.method));
+          : cardSurcharge(amount, details.method), null, turnFor(db, req.user), adjustment);
+      recordForeign(db, replacement, req.body, amount, turnFor(db, req.user), receipt);
       const after = paymentSnapshot(db, replacement);
       audit(db, req.user, "create", "folio_payment", replacement, null, after);
       audit(db, req.user, "replace", "folio_payment", paymentId, before, after);
@@ -454,8 +565,10 @@ export function folioModule(db) {
       const available = payments.reduce((sum, item) => sum + item.retained_cents, 0);
       if (amount > available) fail("El reembolso supera lo que queda del cobro.", 409);
       const day = localDay();
-      const refundId = Number(db.prepare(`INSERT INTO folio_refunds(payment_id,user_id,turn_id,day,amount_cents,reason)
-        VALUES(?,?,?,?,?,?)`).run(paymentId, req.user.id, turnFor(db, req.user), day, amount, reason).lastInsertRowid);
+      const turnId = turnFor(db, req.user);
+      const box = foreignPaymentMethods.includes(payment.method) ? changeBox(db, turnId, amount) : null;
+      const refundId = Number(db.prepare(`INSERT INTO folio_refunds(payment_id,user_id,turn_id,day,amount_cents,reason,cash_box)
+        VALUES(?,?,?,?,?,?,?)`).run(paymentId, req.user.id, turnId, day, amount, reason, box).lastInsertRowid);
       const insert = db.prepare("INSERT INTO folio_refund_allocations(refund_id,payment_id,amount_cents) VALUES(?,?,?)");
       let remaining = amount;
       for (const item of payments) {
@@ -465,7 +578,7 @@ export function folioModule(db) {
         if (!remaining) break;
       }
       audit(db, req.user, "refund", "folio_refund", refundId, null,
-        { payment_id: paymentId, amount_cents: amount, reason, day });
+        { payment_id: paymentId, amount_cents: amount, reason, day, cash_box: box });
       return refundId;
     });
     res.status(201).json({ id });

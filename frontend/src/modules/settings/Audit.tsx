@@ -18,12 +18,12 @@ type Event = {
 const actions: Record<string, string> = {
   create: "Creación", update: "Edición", check_in: "Llegada", check_out: "Salida",
   cancel: "Cancelación", extend: "Extensión", add_guest: "Huésped incorporado",
-  move_room: "Cambio de habitación", lodging_rate: "Ajuste de tarifa", void: "Anulación",
+  move_room: "Cambio de habitación", change_bed: "Cambio de cama", lodging_rate: "Ajuste de tarifa", void: "Anulación",
   replace: "Corrección de abono", create_stay_payment: "Cobro de estadía", refund: "Reembolso", delete: "Retiro",
 };
 const entities: Record<string, string> = {
   reservation: "Reserva", folio: "Hoja", folio_service: "Consumo", folio_payment: "Abono",
-  cash_entry: "Movimiento de caja", pop_movement: "Movimiento Pub", lodging_exchange_rate: "Tipo de cambio",
+  cash_entry: "Movimiento de caja", change_fund_deposit: "Aporte a Caja Chica", euro_exchange_rate: "Cotización del euro", pop_movement: "Movimiento Pub", lodging_exchange_rate: "Tipo de cambio",
   shift_schedule: "Horario semanal", folio_refund: "Reembolso de hoja",
 };
 const fields: Record<string, string> = {
@@ -31,7 +31,7 @@ const fields: Record<string, string> = {
   status: "Estado", units: "Habitación y camas", unit_id: "Unidad", room_id: "ID habitación",
   room_name: "Habitación", label: "Unidad", nightly_cents: "Tarifa por noche", night_rates: "Tarifas por fecha",
   guests: "Huéspedes", added_guests: "Huéspedes incorporados", joined_on: "Fecha de incorporación", folios: "Hojas", name: "Nombre", title: "Titular de la hoja",
-  moves: "Traslados",
+  moves: "Traslados", bed_changes: "Cambios de cama", slot: "Plaza de origen",
   created_at: "Registro", checked_in_at: "Llegada registrada", platform_id: "Canal",
   folio_mode: "Modalidad", folio_holder: "Encargado de la cuenta", comments: "Observaciones",
   breakfast: "Desayuno", arrival_time: "Hora prevista de llegada",

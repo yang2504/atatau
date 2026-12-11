@@ -311,6 +311,7 @@ export function Calendar({
                               daysBetween(start, span.ends_on),
                             );
                           const visibleNights = days.slice(left, right);
+                          const compact = range === 21 && visibleNights.length <= 2;
                           const paymentStatus = (day: string) => {
                             const added = r.added_guests.filter((guest) => guest.joined_on <= day);
                             const base = r.night_rates[day] ?? r.nightly_cents;
@@ -326,12 +327,12 @@ export function Calendar({
                           };
                           const moved = r.moves.length > 0;
                           const lastUnit = moved ? r.moves.find((move) => move.day === r.moves.at(-1)?.day)?.unit_id : r.unit_ids[0];
-                          const extendable = unit.active && lastUnit === unit.id && span.ends_on === r.check_out && r.status !== "checked_out";
+                          const extendable = unit.active && !span.guest_id && lastUnit === span.original_unit_id && span.ends_on === r.check_out && r.status !== "checked_out";
                           const place = r.room_assignments.find((item) => item.room_id === room.id);
-                          const extra = r.unit_ids.includes(unit.id) ? undefined : r.added_guests.find((guest) => guest.unit_id === unit.id);
+                          const extra = r.added_guests.find((guest) => guest.id === span.guest_id);
                           const roomPax = (place?.pax ?? r.pax) +
                             r.added_guests.filter((guest) => room.units.some((item) => item.id === guest.unit_id) && guest.joined_on < end).length;
-                          const canOpenFolio = (moved || !!extra || (place?.unit_ids[0] ?? r.unit_ids[0]) === unit.id) && hasFolio.has(r.id);
+                          const canOpenFolio = (moved || !!extra || (place?.unit_ids[0] ?? r.unit_ids[0]) === span.original_unit_id) && hasFolio.has(r.id);
                           const staff = reservationStaff(r);
                           const responsible = staff[r.status === "checked_out" ? 2 : r.status === "in_house" ? 1 : 0];
                           const initials = responsible.name?.split(/\s+/).slice(0, 2)
@@ -356,7 +357,7 @@ export function Calendar({
                             <Fragment key={`${r.id}-${span.starts_on}`}>
                             <button
                               draggable={!!unit.active && !place && !r.added_guests.length && !moved}
-                              className={`reservation-block ${r.status}${missedArrival ? " missed-arrival" : ""}${extendable || canOpenFolio ? " has-actions" : ""}${right - left === 1 ? " single-night" : ""}`}
+                              className={`reservation-block ${r.status}${missedArrival ? " missed-arrival" : ""}${extendable || canOpenFolio ? " has-actions" : ""}${visibleNights.length === 1 ? " single-night" : ""}${compact ? " compact-reservation" : ""}`}
                               style={{
                                 gridColumn: `${left + 2} / ${right + 2}`,
                                 background:
@@ -376,7 +377,7 @@ export function Calendar({
                                 e.dataTransfer.effectAllowed = "move";
                               }}
                               aria-label={`${extra?.name ?? r.guest_name} · ${stateLabel} · ${roomPax} PAX${place ? ` · Grupo #${r.id}` : ""}${staffDetail ? ` · ${staffDetail}` : ""}`}
-                              title={`${r.guest_name} · ${stateLabel} · ${roomPax} PAX${place ? ` en ${room.name} · Grupo #${r.id} de ${r.pax} personas` : ""}\n${staffDetail}\n${visibleNights.map((day) => `${shortDate(day)}: ${paymentStatus(day)}`).join("\n")}`}
+                              title={`${extra?.name ?? r.guest_name} · ${stateLabel} · ${roomPax} PAX${place ? ` en ${room.name} · Grupo #${r.id} de ${r.pax} personas` : ""}\n${staffDetail}\n${visibleNights.map((day) => `${shortDate(day)}: ${paymentStatus(day)}`).join("\n")}`}
                             >
                               <span className="reservation-avatar">
                                 <Icon name={place || (room.type === "private" && roomPax > 1) ? "users" : "person"} size={15} />

@@ -32,7 +32,7 @@ test("la migración 019 conserva cobros agrupados, turnos, anulaciones y reembol
     } finally { old.close(); }
     const db = openDatabase(path);
     try {
-      assert.equal(db.prepare("PRAGMA user_version").get().user_version, 19);
+      assert.equal(db.prepare("PRAGMA user_version").get().user_version, 25);
       assert.deepEqual(db.prepare("SELECT id,group_id,turn_id,retained_cents FROM folio_payment_balances WHERE id<3 ORDER BY id").all().map((r) => ({ ...r })),
         [{ id: 1, group_id: 1, turn_id: 1, retained_cents: 10000 }, { id: 2, group_id: 1, turn_id: 1, retained_cents: 9000 }]);
       assert.equal(db.prepare("SELECT voided FROM folio_payments WHERE id=3").get().voided, 1);
@@ -65,7 +65,7 @@ test("la migración 017 conserva productos, fotos y ventas de una base instalada
     } finally { old.close(); }
     const db = openDatabase(path);
     try {
-      assert.equal(db.prepare("PRAGMA user_version").get().user_version, 19);
+      assert.equal(db.prepare("PRAGMA user_version").get().user_version, 25);
       const product = db.prepare("SELECT * FROM pop_products WHERE id=3").get();
       assert.deepEqual([product.name, product.stock, product.category_id, product.low_stock, product.deleted_at], ["Agua", 8, 2, 4, null]);
       assert.equal(db.prepare("SELECT revision FROM pop_product_photos WHERE product_id=3").get().revision, "foto");
@@ -109,7 +109,7 @@ test("la migración 002 conserva reservas, novedades y cobros QR históricos", (
     }
     const db = openDatabase(path);
     try {
-      assert.equal(db.prepare("PRAGMA user_version").get().user_version, 19);
+      assert.equal(db.prepare("PRAGMA user_version").get().user_version, 25);
       assert.equal(db.prepare("SELECT joined_on FROM guests WHERE id=1").get().joined_on, null);
       assert.deepEqual({ ...db.prepare("SELECT total_cents,voided FROM folio_services WHERE id=1").get() },
         { total_cents: 1000, voided: 0 });
@@ -168,7 +168,7 @@ test("la migración 003 completa ambas variantes instaladas de la versión 002",
         }
         const db = openDatabase(path);
         try {
-          assert.equal(db.prepare("PRAGMA user_version").get().user_version, 19);
+          assert.equal(db.prepare("PRAGMA user_version").get().user_version, 25);
           const product = db.prepare("SELECT stock,category_id FROM pop_products WHERE name='Producto histórico'").get();
           assert.equal(product.stock, 3);
           assert.equal(product.category_id, null);
