@@ -1,5 +1,11 @@
 # Cambios y decisiones importantes
 
+## 2026-12-15 — No show automático
+
+- Desde el día siguiente a la llegada en Bolivia, Atatau marca las reservas pendientes o confirmadas sin entrada registrada como **No show**. Se libera la estadía completa, incluidas las reservas de grupo, y se conserva su historial financiero.
+- El nuevo filtro **No show** permite consultar estas reservas y el momento del registro. La migración 027 conserva las referencias a las reservas existentes. Respaldar los datos con la aplicación cerrada antes de actualizar recepción.
+- Se verificaron en pruebas el cambio a medianoche y la liberación de todas las camas del grupo. En Chrome se revisaron el filtro, el detalle, el calendario y la exclusión de desayunos. Cambios incluidos en v1.25.0.
+
 ## 2026-12-15 — Filtros y páginas en Reservas
 
 - La lista muestra diez reservas por página y filtros de estado que se combinan con la búsqueda. **Salidas** incluye las pendientes de hoy y las registradas.

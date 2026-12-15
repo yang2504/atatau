@@ -9,7 +9,7 @@ import {
   today,
 } from "./lib/api";
 import type { Data, Draft, Folio, Reservation, User } from "./lib/types";
-import { occupiedUnits } from "./lib/lodging";
+import { holdsRooms, occupiedUnits } from "./lib/lodging";
 import { ErrorBox, Icon, Modal } from "./components/UI";
 import { Calendar } from "./modules/calendar/Calendar";
 import { ReservationForm } from "./modules/reservations/ReservationForm";
@@ -335,7 +335,7 @@ export default function App() {
     );
   const day = today(),
     active = data.reservations.filter(
-      (r) => r.status !== "cancelled" && r.check_in <= day && r.check_out > day,
+      (r) => holdsRooms(r) && r.check_in <= day && r.check_out > day,
     );
   const units = data.rooms.filter((r) => r.active).flatMap((r) => r.units.filter((unit) => unit.active)),
     occupied = new Set(active.flatMap((r) => occupiedUnits(r, day, addDays(day, 1))));

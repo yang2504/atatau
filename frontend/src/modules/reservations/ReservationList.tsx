@@ -11,6 +11,7 @@ const filters = [
   { key: "booked", label: "Reservas" },
   { key: "out", label: "Salidas" },
   { key: "cancelled", label: "Canceladas" },
+  { key: "no_show", label: "No show" },
 ] as const;
 type Filter = typeof filters[number]["key"];
 
@@ -124,8 +125,8 @@ export function ReservationList({ reservations, rooms, day, onEdit }: {
               </td>
               <td role="cell" className="reservation-list-edit">
                 <button type="button" className="button secondary compact"
-                  aria-label={`Editar reserva #${reservation.id} de ${reservation.guest_name}`}
-                  onClick={() => onEdit(reservation)}><Icon name="pencil" size={16} /> Editar</button>
+                  aria-label={`${reservation.status === "no_show" ? "Ver" : "Editar"} reserva #${reservation.id} de ${reservation.guest_name}`}
+                  onClick={() => onEdit(reservation)}>{reservation.status === "no_show" ? "Ver" : <><Icon name="pencil" size={16} /> Editar</>}</button>
               </td>
             </tr>;
           })}

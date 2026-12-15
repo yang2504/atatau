@@ -128,16 +128,16 @@ export function roomModule(db, admin) {
         const used = db.prepare(`SELECT DISTINCT a.unit_id,COALESCE(a.pax,r.pax) +
           (SELECT COUNT(*) FROM guests g WHERE g.reservation_id=r.id AND g.unit_id=a.unit_id) AS pax FROM allocations a
           JOIN units u ON u.id=a.unit_id JOIN reservations r ON r.id=a.reservation_id
-          WHERE u.room_id=:room AND r.status<>'cancelled' AND EXISTS (
+          WHERE u.room_id=:room AND r.status NOT IN ('cancelled','no_show') AND EXISTS (
           SELECT 1 FROM reservation_occupancy o WHERE o.reservation_id=r.id AND o.unit_id=u.id
               AND o.extra=0 AND o.starts_on<o.ends_on AND o.ends_on>:day)
           UNION ALL SELECT u.id,CASE WHEN :dorm THEN 1 ELSE r.pax END FROM reservation_occupancy o JOIN units u ON u.id=o.unit_id
           JOIN reservations r ON r.id=o.reservation_id
-          WHERE u.room_id=:room AND r.status<>'cancelled' AND o.ends_on>:day AND o.starts_on<o.ends_on
+          WHERE u.room_id=:room AND r.status NOT IN ('cancelled','no_show') AND o.ends_on>:day AND o.starts_on<o.ends_on
             AND (:dorm OR (o.extra=0 AND EXISTS (SELECT 1 FROM reservation_moves m WHERE m.reservation_id=r.id AND m.day=o.starts_on AND m.unit_id=u.id)))
           UNION ALL SELECT u.id,1 FROM guests g JOIN units u ON u.id=g.unit_id
           JOIN reservations r ON r.id=g.reservation_id
-          WHERE NOT :dorm AND u.room_id=:room AND r.status<>'cancelled' AND r.check_out>:day`).all({ room: id, day: localDay(), dorm: Number(room.type === "dorm") });
+          WHERE NOT :dorm AND u.room_id=:room AND r.status NOT IN ('cancelled','no_show') AND r.check_out>:day`).all({ room: id, day: localDay(), dorm: Number(room.type === "dorm") });
         if (room.type === "private") {
           if (used.some((row) => row.pax > capacity))
             fail("La nueva capacidad es menor que la de una reserva actual o futura.", 409);

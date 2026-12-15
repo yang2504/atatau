@@ -51,6 +51,7 @@ const operationTime = new Intl.DateTimeFormat("es-BO", {
 });
 export const localDateTime = (at: string) => operationTime.format(new Date(at));
 export const statusNames: Record<string, string> = {
+  no_show: "No show",
   pending: "Pendiente",
   confirmed: "Confirmada",
   in_house: "En casa",

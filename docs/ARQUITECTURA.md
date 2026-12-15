@@ -49,6 +49,8 @@ El alta y la edición de grupos envían `room_assignments` con `room_id`, `pax` 
 
 ## Contratos API
 
+La migración 027 amplía `reservations.status` con `no_show` y guarda el momento del registro en `no_show_at`. El servidor revisa al arrancar y cada 30 segundos las reservas pendientes o confirmadas que no tienen entrada registrada y cuya llegada es anterior al día local. Una actualización atómica marca la reserva completa. La disponibilidad y desayunos excluyen el estado, mientras que las consultas históricas conservan las asignaciones, hojas y abonos. Antes de aplicar la migración, respalda la base con Atatau cerrado.
+
 La migración 026 agrega `reservation_departures` con fecha prevista, fecha de registro, responsable si fue manual y turno asignado cuando se puede identificar. El servidor cierra las estadías con estado `in_house` y `check_out` anterior al día local al iniciar y cada 30 segundos. El registro de la salida y el cambio de estado se guardan juntos. El turno se busca alrededor de las 12:00 de Bolivia de la fecha prevista y queda disponible en `GET /api/cash/turns/:id`.
 
 `POST /api/reservations/:id/reopen` verifica que la salida siga vigente. Para una salida vencida acepta los campos de extensión y valida las plazas y el nuevo rango en la misma transacción que revierte el registro. Las hojas de consumo mantienen sus cobros.

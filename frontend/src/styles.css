@@ -1326,6 +1326,7 @@ small {
   background: #faece6;
   color: #753b28;
 }
+.tag.no_show { background: #faece6; color: #753b28; }
 .note-body {
   font-size: .9375rem;
   line-height: 1.8;
@@ -3048,7 +3049,6 @@ details[open] summary {
 .compact-reservation + .reservation-actions button { height: 20px; }
 .reservation-block.in_house, .reservation-block.checked_out { color: #294538; }
 .calendar-page .calendar-scroll { min-height: 180px; }
-.legend-dot.missed-arrival { background: #c9edc7; border: 1px dashed #496b58; }
 .legend-dot.camilo { background: #ed6bc8; }
 .reservation-actions button.folio-has-debt { background: #b42332; border-color: #b42332; color: #fff; }
 .reservation-actions button.folio-has-debt:hover { background: #8e1c28; }

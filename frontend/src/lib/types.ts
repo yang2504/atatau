@@ -47,7 +47,8 @@ export type Reservation = {
   check_out: string;
   platform_id: number;
   platform_name: string;
-  status: "pending" | "confirmed" | "in_house" | "checked_out" | "cancelled";
+  status: "pending" | "confirmed" | "in_house" | "checked_out" | "cancelled" | "no_show";
+  no_show_at: string | null;
   breakfast: number;
   created_by_name: string;
   checked_in_by_name: string | null;

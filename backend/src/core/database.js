@@ -227,6 +227,20 @@ export function openDatabase(
       db.exec("PRAGMA user_version = 26");
     });
   }
+  if (db.prepare("PRAGMA user_version").get().user_version < 27) {
+    // During the rebuild, reservation_occupancy keeps its reference to the final table name.
+    db.exec("PRAGMA foreign_keys = OFF; PRAGMA legacy_alter_table = ON;");
+    try {
+      transaction(db, () => {
+        if (db.prepare("PRAGMA user_version").get().user_version >= 27) return;
+        db.exec(readFileSync(new URL("./027-reservation-no-shows.sql", import.meta.url), "utf8"));
+        if (db.prepare("PRAGMA foreign_key_check").get())
+          throw new Error("La migración 027 dejaría referencias sin resolver.");
+        db.prepare("SELECT 1 FROM reservation_occupancy LIMIT 1").get();
+        db.exec("PRAGMA user_version = 27");
+      });
+    } finally { db.exec("PRAGMA legacy_alter_table = OFF; PRAGMA foreign_keys = ON;"); }
+  }
   db.prepare(
     "INSERT OR IGNORE INTO platforms (id,name,active) VALUES (1,'Sin reserva / directo',1),(2,'Booking',1),(3,'Hostelworld',1)",
   ).run();

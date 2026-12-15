@@ -1,8 +1,12 @@
 import { addDays, daysBetween } from "./api";
 import type { Reservation, Room } from "./types";
 
+export function holdsRooms(reservation: Reservation) {
+  return reservation.status !== "cancelled" && reservation.status !== "no_show";
+}
+
 export function occupiedUnits(reservation: Reservation, start: string, end: string) {
-  if (!start || !end || end <= start || reservation.status === "cancelled") return [];
+  if (!start || !end || end <= start || !holdsRooms(reservation)) return [];
   return [...new Set(reservation.occupancy.filter((span) => span.starts_on < end && span.ends_on > start)
     .map((span) => span.unit_id))];
 }

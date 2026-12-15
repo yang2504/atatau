@@ -1,6 +1,6 @@
 # Hostel Atatau
 
-Versión **v1.24.0** · 15 de diciembre de 2026. El ZIP de Windows incluye `VERSION.txt` para identificar la versión instalada.
+Versión **v1.25.0** · 15 de diciembre de 2026. El ZIP de Windows incluye `VERSION.txt` para identificar la versión instalada.
 
 Sistema web local para recepción. **Primera base funcional**, con React + TypeScript + Vite en `frontend/` y Node.js + Express + SQLite en `backend/`. Los datos se guardan en un archivo local; no se usa ningún servicio externo para operar.
 
@@ -72,7 +72,8 @@ Para generar el paquete de Windows desde el código, instala las dependencias co
 - Selector visual de entrada y salida en el formulario, con resumen de noches y total del hospedaje antes de guardar.
 - Talonario editable en **Configuración → Tarifas sugeridas → Talonario**, por habitación, PAX y desayuno. Para reservas nuevas se sugiere la tarifa específica del canal, luego la del talonario y finalmente la base de la habitación, según disponibilidad. Recepción puede escribir el importe acordado por noche para todo el grupo. El talonario empieza vacío para cargar importes verificados.
 - Hojas de consumo conjuntas o individuales con hospedaje por noche, cargos de servicios, abonos parciales, saldo y registro del medio de pago y del usuario. Los importes individuales reparten la tarifa del grupo de forma que la suma sea exacta.
-- Las reservas pendientes se muestran con borde discontinuo y fondo transparente. Si su fecha de llegada ya pasó y no tienen entrada registrada, aparecen en verde claro con la etiqueta Sin llegada; conservan su estado y disponibilidad hasta que se cancelen. En las confirmadas, el naranja indica noches pagadas, el amarillo indica saldo y el gris indica noches sin tarifa o sin cargo.
+- Las reservas pendientes se muestran con borde discontinuo y fondo transparente. Al terminar el día de llegada en Bolivia, Atatau marca como **No show** las reservas pendientes o confirmadas sin entrada registrada. Libera todas sus noches, habitaciones y camas. Puedes consultar la reserva y la hora del registro en **Reservas → No show**. Los abonos y las hojas se conservan.
+- En las reservas confirmadas, el naranja indica noches pagadas, el amarillo indica saldo y el gris indica noches sin tarifa o sin cargo.
 - Al registrar una entrada, activa el pago completo del hospedaje y elige **A/C CAMILO** si el huésped ya pagó al intermediario. Usa la tarifa acordada en Bs. La reserva se muestra en fucsia y la hoja indica hospedaje cubierto por Camilo, sin deuda por ese importe. Los servicios y consumos adicionales se pagan por separado.
 - El botón de la hoja en el calendario se vuelve rojo cuando cualquier huésped de esa reserva tiene cargos pendientes. Incluye hospedaje y consumos; una reserva de Camilo solo lo activa por cargos adicionales sin cubrir. El aviso se actualiza al registrar, editar, anular o reembolsar abonos.
 - **Caja → Caja del turno → A/C CAMILO** muestra a todos los roles el estimado mensual y las reservas que lo componen, por mes de registro del importe. Suma importes vigentes en Bs, sin convertir dólares ni mezclarlos con ingresos recibidos. Es un estimado bruto: no descuenta liquidaciones ya recibidas de Camilo. Una corrección o anulación del registro actualiza el estimado. No se permite registrar un reembolso desde Caja por un importe que sigue a cargo del intermediario.

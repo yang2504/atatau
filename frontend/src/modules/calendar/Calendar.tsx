@@ -10,7 +10,7 @@ import {
 import { Icon, Empty } from "../../components/UI";
 import { reservationStaff } from "../reservations/ReservationStaff";
 import { nameMatches } from "../../lib/guestSearch";
-import { occupiedUnits } from "../../lib/lodging";
+import { holdsRooms, occupiedUnits } from "../../lib/lodging";
 
 export function Calendar({
   data,
@@ -55,7 +55,7 @@ export function Calendar({
       ),
   );
   const rooms = data.rooms.filter(
-    (r) => (r.active || data.reservations.some((reservation) => reservation.moves.length > 0 &&
+    (r) => (r.active || data.reservations.some((reservation) => holdsRooms(reservation) && reservation.moves.length > 0 &&
       reservation.occupancy.some((span) => span.starts_on < end && span.ends_on > start &&
         r.units.some((unit) => unit.id === span.unit_id)))) &&
       (filter === "all" || r.type === filter) && nameMatches(roomQuery, r.name),
@@ -294,14 +294,13 @@ export function Calendar({
                         );
                       })}
                       {data.reservations
-                        .flatMap((r) => r.status === "cancelled" ? [] : r.occupancy
+                        .flatMap((r) => !holdsRooms(r) ? [] : r.occupancy
                           .filter((span) => span.unit_id === unit.id && span.starts_on < end && span.ends_on > start)
                           .filter((span, index, all) => all.findIndex((other) => other.starts_on <= span.starts_on &&
                             other.ends_on >= span.ends_on) === index)
                           .map((span) => ({ r, span })))
                         .map(({ r, span }) => {
-                          const missedArrival = r.status === "pending" && r.check_in < currentDay && !r.checked_in_at;
-                          const stateLabel = missedArrival ? "Pendiente · Sin llegada registrada" : statusNames[r.status];
+                          const stateLabel = statusNames[r.status];
                           const left = Math.max(
                               0,
                               daysBetween(start, span.starts_on),
@@ -357,12 +356,12 @@ export function Calendar({
                             <Fragment key={`${r.id}-${span.starts_on}`}>
                             <button
                               draggable={!!unit.active && !place && !r.added_guests.length && !moved}
-                              className={`reservation-block ${r.status}${missedArrival ? " missed-arrival" : ""}${extendable || canOpenFolio ? " has-actions" : ""}${visibleNights.length === 1 ? " single-night" : ""}${compact ? " compact-reservation" : ""}`}
+                              className={`reservation-block ${r.status}${extendable || canOpenFolio ? " has-actions" : ""}${visibleNights.length === 1 ? " single-night" : ""}${compact ? " compact-reservation" : ""}`}
                               style={{
                                 gridColumn: `${left + 2} / ${right + 2}`,
                                 background:
                                   r.status === "pending"
-                                    ? missedArrival ? "#c9edc7" : "transparent"
+                                    ? "transparent"
                                     : colors.length === 1
                                     ? colors[0]
                                     : `linear-gradient(to right, ${stops})`,
@@ -386,7 +385,7 @@ export function Calendar({
                                 <strong>{extra?.name ?? r.guest_name}</strong>
                                 <small>
                                   {!!r.camilo && <span>A/C CAMILO · </span>}
-                                  {r.status === "pending" && <span className="reservation-pending-label">{missedArrival ? "Sin llegada · " : "Pend. "}</span>}
+                                  {r.status === "pending" && <span className="reservation-pending-label">Pend. </span>}
                                   {moved && <span>{span.ends_on === r.check_out ? "Traslado · " : "Anterior · "}</span>}
                                   {extra ? <span>Incorporación · </span> : place && <span>Grupo · </span>}
                                   {initials ? <span className="reservation-initials">{responsible.code}·{initials}</span>
@@ -421,7 +420,6 @@ export function Calendar({
           <span><Icon name="receipt" size={13} /> Hojas de consumo</span>
           <span>R Reserva · E Entrada · S Salida</span>
           <span><i className="legend-dot pending" /> Reserva pendiente</span>
-          <span><i className="legend-dot missed-arrival" /> Pendiente sin llegada desde ayer</span>
           <span><i className="legend-dot camilo" /> A/C CAMILO</span>
           <span><Icon name="receipt" size={13} /> Rojo: hoja con saldo</span>
           <span>

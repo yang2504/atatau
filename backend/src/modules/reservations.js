@@ -20,7 +20,7 @@ const addedGuests = (db, id) => db.prepare(`SELECT id,name,joined_on,unit_id,nig
 function occupiedUnit(db) {
   return db.prepare(`SELECT 1 FROM reservations r
     JOIN reservation_occupancy a ON a.reservation_id=r.id WHERE a.unit_id=:unit
-    AND r.id<>:id AND r.status<>'cancelled' AND a.starts_on<a.ends_on AND a.starts_on<:end AND a.ends_on>:start
+    AND r.id<>:id AND r.status NOT IN ('cancelled','no_show') AND a.starts_on<a.ends_on AND a.starts_on<:end AND a.ends_on>:start
     LIMIT 1`);
 }
 
@@ -52,6 +52,12 @@ export function closeExpiredStays(db, now = new Date()) {
       recordDeparture(db, reservation, null, now);
     }
   });
+}
+
+export function markNoShows(db, now = new Date()) {
+  return db.prepare(`UPDATE reservations SET status='no_show',no_show_at=?
+    WHERE status IN ('pending','confirmed') AND checked_in_at IS NULL AND checked_in_by IS NULL AND check_in<?`)
+    .run(now.toISOString(), localDay(now)).changes;
 }
 
 function reverseDeparture(db, id, user) {
@@ -283,6 +289,7 @@ export function saveReservation(db, body, user, id = null, extension = false, op
       ? db.prepare("SELECT * FROM reservations WHERE id=?").get(id)
       : null;
     if (id && !previous) fail("Reserva inexistente.", 404);
+    if (previous?.status === "no_show") fail("La reserva ya está marcada como No show.", 409);
     const previousRooms = previous ? roomAssignments(db, id) : [];
     const extras = previous ? addedGuests(db, id) : [];
     const moves = previous ? movesFor(db, id) : [];
@@ -707,7 +714,7 @@ export function reservationModule(db) {
     // Breakfast is served the morning after each booked night, including checkout.
     const guests = db.prepare(`
       WITH stays AS (
-        SELECT * FROM reservations WHERE breakfast=1 AND status<>'cancelled' AND check_in<? AND check_out>=?
+        SELECT * FROM reservations WHERE breakfast=1 AND status NOT IN ('cancelled','no_show') AND check_in<? AND check_out>=?
       ), people AS (
         SELECT g.*, ROW_NUMBER() OVER (PARTITION BY g.reservation_id ORDER BY g.id) AS position
         FROM guests g JOIN stays r ON r.id=g.reservation_id WHERE g.joined_on IS NULL

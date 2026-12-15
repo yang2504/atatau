@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { UsdConversion } from "../../components/UsdConversion";
 import type { Data, Draft, Reservation, RoomAssignment } from "../../lib/types";
-import { api, today, addDays, daysBetween, shortDate, statusNames } from "../../lib/api";
+import { api, today, addDays, daysBetween, shortDate, statusNames, localDateTime } from "../../lib/api";
 import { Modal, ErrorBox, Icon } from "../../components/UI";
 import { StayDates } from "./StayDates";
 import { ReservationStaff } from "./ReservationStaff";
@@ -261,6 +261,20 @@ export function ReservationForm({
       setBusy(false);
     }
   }
+  if (r?.status === "no_show") return <Modal title={`Reserva #${r.id} · No show`} onClose={onClose}>
+    <div className="form-stack">
+      <h3>{r.guest_name}</h3>
+      <p>{shortDate(r.check_in, true)} → {shortDate(r.check_out, true)} · {r.pax + r.added_guests.length} PAX</p>
+      <p className="form-note">La llegada no se registró en la fecha prevista. Se liberaron todas las plazas de la reserva.</p>
+      {r.no_show_at && <p className="muted">Registro automático · {localDateTime(r.no_show_at)}</p>}
+      {onOpenFolio && <div className="modal-actions">
+        <button type="button" className="button secondary" onClick={() => onOpenFolio(r)}>
+          <Icon name="receipt" size={16} /> Ver hojas de consumo
+        </button>
+      </div>}
+    </div>
+  </Modal>;
+
   return (
     <Modal title={addingGuest ? "Ampliar huéspedes" : r ? `Reserva${group ? " de grupo" : ""} #${r.id}` : "Nueva reserva"}
       className={group ? "group-reservation-dialog" : undefined} onClose={onClose}>
