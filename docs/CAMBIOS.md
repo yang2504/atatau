@@ -1,5 +1,11 @@
 # Cambios y decisiones importantes
 
+## 2026-12-15 — Tamaño de texto y contraste
+
+- Se aumentó el tamaño base a 18 px con unidades relativas en botones, formularios, tablas, etiquetas y calendario. Se oscurecieron los textos secundarios y se hizo más visible la pestaña seleccionada y el foco del teclado.
+- Se ajustaron el menú y los controles del calendario en pantallas estrechas para que las letras más grandes quepan. La entrega en recepción queda pendiente.
+- Pasaron las 16 pruebas y la compilación. En Chrome se revisaron el calendario, Caja y la hoja de consumo en escritorio y móvil. Se comprobó por teclado un contraste mínimo de 4,5:1 en la pestaña de Caja Chica, activa e inactiva.
+
 ## 2026-12-09 — Ingresos y egresos de Caja Chica
 
 - Después de registrar el fondo inicial, recepción y administración pueden registrar, corregir y anular movimientos manuales de efectivo en Bs. La caja conserva el saldo entre turnos, muestra ingresos y egresos acumulados y comparte el saldo disponible con los vueltos.

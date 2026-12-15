@@ -1,6 +1,6 @@
 # Hostel Atatau
 
-Versión **v1.22.0** · 11 de diciembre de 2026. El ZIP de Windows incluye `VERSION.txt` para identificar la versión instalada.
+Versión **v1.23.0** · 15 de diciembre de 2026. El ZIP de Windows incluye `VERSION.txt` para identificar la versión instalada.
 
 Sistema web local para recepción. **Primera base funcional**, con React + TypeScript + Vite en `frontend/` y Node.js + Express + SQLite en `backend/`. Los datos se guardan en un archivo local; no se usa ningún servicio externo para operar.
 
@@ -61,6 +61,7 @@ Para generar el paquete de Windows desde el código, instala las dependencias co
 - Privadas completas y dormitorios con camas individuales. Administración puede editar el nombre y la capacidad desde **Habitaciones**, además de habilitar e inhabilitar.
 - El calendario indica las camas libres sobre el total de cada dormitorio para cada fecha. En privadas muestra si la habitación está libre u ocupada.
 - La barra superior permanece visible al desplazarse. **Buscar huésped** muestra resultados en vivo y abre reservas u hojas de consumo. Incluye acompañantes y búsquedas sin tildes. El menú lateral agrupa las pantallas por área.
+- La interfaz usa texto base de 18 px con la configuración predeterminada del navegador. Los botones, pestañas y estados tienen colores de mayor contraste y un indicador visible al navegar con el teclado.
 - **Tipos de cambio** destaca el importe oficial en bolivianos por dólar, su estado de vigencia y la hora de la última consulta exitosa. Si falla la consulta, muestra el último dato guardado con un aviso. La conversión de tarifas usa la misma consulta.
 - Reservas con responsable, PAX, acompañantes opcionales, canal, fechas, notas y estado. Detección de cruces en backend dentro de una transacción.
 - El botón **+** de una reserva activa en el calendario abre **Alargar estadía**. Puedes agregar noches antes de la llegada o después de la salida. Las noches originales conservan su tarifa y sus abonos. Las adicionales usan la tarifa normal indicada al guardar. La sugerencia viene del talonario por PAX y desayuno o de la tarifa directa de la habitación.
