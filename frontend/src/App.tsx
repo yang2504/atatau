@@ -9,11 +9,11 @@ import {
   today,
 } from "./lib/api";
 import type { Data, Draft, Folio, Reservation, User } from "./lib/types";
-import { nameMatches, reservationMatches } from "./lib/guestSearch";
 import { occupiedUnits } from "./lib/lodging";
-import { ErrorBox, Icon, Empty, Modal } from "./components/UI";
+import { ErrorBox, Icon, Modal } from "./components/UI";
 import { Calendar } from "./modules/calendar/Calendar";
 import { ReservationForm } from "./modules/reservations/ReservationForm";
+import { ReservationList } from "./modules/reservations/ReservationList";
 import { ExtendStay } from "./modules/reservations/ExtendStay";
 import { canMoveStay, MoveStay } from "./modules/reservations/MoveStay";
 import { DollarRate } from "./components/DollarRate";
@@ -197,8 +197,7 @@ export default function App() {
     [loading, setLoading] = useState(true);
   const [data, setData] = useState<Data>(blank),
     [page, setPage] = useState("calendar"),
-    [error, setError] = useState(""),
-    [query, setQuery] = useState("");
+    [error, setError] = useState("");
   const [cashHeading, setCashHeading] = useState<HTMLDivElement | null>(null);
   const [selectedFolio, setSelectedFolio] = useState<Folio | null>(null);
   const [folioReservation, setFolioReservation] = useState<Reservation | null>(null);
@@ -232,6 +231,17 @@ export default function App() {
   }, []);
   useEffect(() => {
     if (user) void refresh().catch((e) => setError(e.message));
+  }, [user, refresh]);
+  useEffect(() => {
+    if (!user) return;
+    let day = today(new Date(Date.now() - 35_000));
+    const timer = window.setInterval(() => {
+      const current = today(new Date(Date.now() - 35_000));
+      if (current === day) return;
+      day = current;
+      void refresh().catch((error) => setError(error.message));
+    }, 30_000);
+    return () => window.clearInterval(timer);
   }, [user, refresh]);
   useEffect(() => {
     if (!user || page !== "notes") return;
@@ -304,7 +314,6 @@ export default function App() {
       setSummary(null);
       setExtending(null);
       setMoving(null);
-      setQuery("");
     } catch (e) {
       setError((e as Error).message);
     }
@@ -350,14 +359,6 @@ export default function App() {
   const summaryReservations = summary === "arrivals" ? arrivals : summary === "departures" ? departures : active;
   const section = sections.find((section) => section.pages.some(([key]) => key === page))!;
   const [, title, pageIcon] = section.pages.find(([key]) => key === page)!;
-  const visibleReservations =
-    page === "reservations"
-      ? data.reservations.filter(
-          (reservation) =>
-            reservationMatches(query, reservation) ||
-            nameMatches(query, reservation.platform_name),
-        )
-      : [];
   return (
     <div className="app-shell">
       <a className="skip-link" href="#workspace-content">Ir al contenido</a>
@@ -524,111 +525,8 @@ export default function App() {
           {page === "folios" && (
             <Folios data={data} onOpen={setSelectedFolio} />
           )}
-          {page === "reservations" && (
-            <section className="panel">
-              <div className="section-toolbar">
-                <h2>
-                  Todas las reservas{" "}
-                  <span className="count">{visibleReservations.length}</span>
-                </h2>
-                <input
-                  type="search"
-                  placeholder="Buscar huésped o plataforma…"
-                  aria-label="Buscar reservas"
-                  value={query}
-                  onChange={(e) => setQuery(e.target.value)}
-                />
-              </div>
-              {!data.reservations.length ? (
-                <Empty title="Tu primera reserva está por llegar">
-                  <p>
-                    Agrega una habitación y luego selecciona las fechas en el
-                    calendario.
-                  </p>
-                </Empty>
-              ) : !visibleReservations.length ? (
-                <Empty title="No se encontraron reservas">
-                  <p>Prueba con otro nombre, apellido o plataforma.</p>
-                </Empty>
-              ) : (
-                <div className="table-scroll">
-                  <table>
-                    <thead>
-                      <tr>
-                        <th>Huésped</th>
-                        <th>Estadía</th>
-                        <th>Habitación / camas</th>
-                        <th>PAX</th>
-                        <th>Canal</th>
-                        <th>Estado</th>
-                        <th />
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {visibleReservations.map((r) => {
-                        const occupancy = r.status === "in_house" && r.check_in <= day && day < r.check_out
-                          ? r.occupancy.filter((span) => span.starts_on <= day && day < span.ends_on) : r.occupancy;
-                        return (
-                        <tr key={r.id}>
-                          <td>
-                            <strong>{r.guest_name}</strong>
-                            <small className="cell-sub">{r.room_assignments.length ? "Grupo" : "Reserva"} #{r.id}</small>
-                          </td>
-                          <td>
-                            {shortDate(r.check_in)} → {shortDate(r.check_out)}
-                            <small className="cell-sub">
-                              {daysBetween(r.check_in, r.check_out)} noches
-                            </small>
-                          </td>
-                          <td>
-                            {data.rooms
-                              .filter((room) =>
-                                room.units.some((u) =>
-                                  occupancy.some((span) => span.unit_id === u.id),
-                                ),
-                              )
-                              .map((room) => (
-                                <div key={room.id}>
-                                  {room.name}
-                                  {r.room_assignments.length > 0 && ` · ${r.room_assignments.find((place) => place.room_id === room.id)?.pax} PAX`}
-                                  <small className="cell-sub">
-                                    {room.type === "dorm"
-                                      ? room.units
-                                          .filter((u) =>
-                                            occupancy.some((span) => span.unit_id === u.id),
-                                          )
-                                          .map((u) => u.label)
-                                          .join(", ")
-                                      : "Habitación completa"}
-                                  </small>
-                                </div>
-                              ))}
-                          </td>
-                          <td>{r.pax + r.added_guests.length}<small className="cell-sub">{r.breakfast ? "Con desayuno" : "Sin desayuno"}</small></td>
-                          <td>{r.platform_name}</td>
-                          <td>
-                            <span className={`tag ${r.status}`}>
-                              {statusNames[r.status]}
-                            </span>
-                            {r.checked_in_by_name && <small className="cell-sub">Recibió {r.checked_in_by_name}</small>}
-                          </td>
-                          <td>
-                            <button
-                              className="text-button"
-                              onClick={() => setEditor({ reservation: r })}
-                            >
-                              Editar
-                            </button>
-                          </td>
-                        </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-            </section>
-          )}
+          {page === "reservations" && <ReservationList reservations={data.reservations} rooms={data.rooms}
+            day={day} onEdit={(reservation) => setEditor({ reservation })} />}
           <footer className="page-footer">
             HOSTEL ATATAU{" "}
             <span>

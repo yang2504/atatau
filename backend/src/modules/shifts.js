@@ -69,6 +69,31 @@ export function turnFor(db, user, now = new Date()) {
     currentTurn(db, user, now)?.id ?? fail("El turno cambió. Vuelve a intentar.", 409);
 }
 
+export function scheduledTurnAt(db, at, preferredUser = null) {
+  const existing = db.prepare(`SELECT id,user_id FROM cash_turns WHERE window_key LIKE 'weekly:%'
+    AND started_at<=? AND COALESCE(closed_at,expires_at)>?`).all(at, at);
+  const preferred = existing.find((turn) => turn.user_id === preferredUser);
+  if (preferred || existing.length) return preferred?.id ?? (existing.length === 1 ? existing[0].id : null);
+
+  const moment = Date.parse(at);
+  const day = localDay(new Date(moment));
+  const midnight = Date.parse(day + "T00:00:00-04:00");
+  const weekday = (new Date(day).getUTCDay() + 6) % 7;
+  const schedules = db.prepare(`SELECT s.*,u.name FROM shift_schedules s JOIN users u ON u.id=s.user_id
+    WHERE u.active=1 AND s.weekday IN (?,?)`).all(weekday, (weekday + 6) % 7);
+  const matching = schedules.flatMap((shift) => {
+    const start = midnight + (shift.weekday === weekday ? 0 : -dayMs) + shift.start_minute * 60000;
+    const end = start + shift.duration * 60000;
+    return start <= moment && moment < end ? [{ ...shift, start, end }] : [];
+  });
+  const shift = matching.find((row) => row.user_id === preferredUser) ?? (matching.length === 1 ? matching[0] : null);
+  if (!shift) return null;
+  const start = new Date(shift.start).toISOString(), end = new Date(shift.end).toISOString();
+  return db.prepare(`INSERT INTO cash_turns(user_id,user_name,started_at,expires_at,window_key)
+    VALUES(?,?,?,?,?) ON CONFLICT(user_id,window_key) DO NOTHING RETURNING id`)
+    .get(shift.user_id, shift.name, start, end, "weekly:" + start)?.id ?? null;
+}
+
 export function shiftModule(db, admin) {
   const router = Router();
   router.use(admin);

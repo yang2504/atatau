@@ -3,6 +3,7 @@ import { transaction } from "../core/database.js";
 import { MAX_NIGHTLY_CENTS, nightDates, nightRates, paidNights } from "./lodging.js";
 import { localDay } from "../core/charges.js";
 import { canSeeSuperadmin } from "./users.js";
+import { scheduledTurnAt } from "./shifts.js";
 import { ensureReservationFolios, recordStayPayment, setNightlyRates, reservationFolioBalance } from "./folios.js";
 import {
   text,
@@ -30,6 +31,33 @@ const movesFor = (db, id) => db.prepare(
 const occupancyFor = (db, id) => db.prepare(
   "SELECT unit_id,starts_on,ends_on,slot,original_unit_id,guest_id FROM reservation_occupancy WHERE reservation_id=? AND starts_on<ends_on ORDER BY starts_on,unit_id",
 ).all(id);
+
+const checkoutTime = "12:00:00";
+
+function recordDeparture(db, reservation, user, now = new Date()) {
+  const scheduled = new Date(`${reservation.check_out}T${checkoutTime}-04:00`).toISOString();
+  db.prepare(`INSERT INTO reservation_departures(reservation_id,scheduled_at,recorded_at,recorded_by,turn_id)
+    VALUES(?,?,?,?,?)`).run(reservation.id, scheduled, now.toISOString(), user?.id ?? null,
+      scheduledTurnAt(db, scheduled, user?.id));
+}
+
+export function closeExpiredStays(db, now = new Date()) {
+  const overdue = db.prepare("SELECT id,check_out FROM reservations WHERE status='in_house' AND check_out<?");
+  const day = localDay(now);
+  if (!overdue.get(day)) return;
+  transaction(db, () => {
+    const close = db.prepare("UPDATE reservations SET status='checked_out' WHERE id=?");
+    for (const reservation of overdue.all(day)) {
+      close.run(reservation.id);
+      recordDeparture(db, reservation, null, now);
+    }
+  });
+}
+
+function reverseDeparture(db, id, user) {
+  db.prepare(`UPDATE reservation_departures SET reversed_at=?,reversed_by=? WHERE reservation_id=? AND reversed_at IS NULL`)
+    .run(new Date().toISOString(), user.id, id);
+}
 
 function changeBeds(db, reservation, request, day) {
   if (reservation?.status !== "in_house" || request.day !== day || day < reservation.check_in || day >= reservation.check_out)
@@ -70,7 +98,12 @@ export function listReservations(db, full = 1) {
       `SELECT r.*,p.name AS platform_name,
         COALESCE(creation.actor_name,creator.name) AS created_by_name,
         COALESCE(arrival.actor_name,u.name) AS checked_in_by_name,
-        COALESCE(departure.actor_name,closer.name) AS checked_out_by_name,
+        CASE WHEN recorded.id IS NOT NULL AND recorded.recorded_by IS NULL THEN 'Automática'
+          ELSE COALESCE(departure.actor_name,closer.name) END AS checked_out_by_name,
+        recorded.id AS departure_id, COALESCE(recorded.recorded_at,departure.created_at) AS checked_out_at,
+        recorded.scheduled_at AS checkout_scheduled_at, recorded.turn_id AS checkout_turn_id,
+        CASE WHEN shift_user.role='superadmin' AND NOT ? THEN 'Atatau' ELSE checkout_turn.user_name END AS checkout_turn_name,
+        checkout_turn.started_at AS checkout_turn_start, checkout_turn.expires_at AS checkout_turn_end,
         creator.role AS creator_role,u.role AS check_in_role,closer.role AS check_out_role,
         (SELECT COALESCE(SUM(p.retained_cents),0) FROM folio_payment_balances p
           JOIN folios f ON f.id=p.folio_id WHERE f.reservation_id=r.id
@@ -88,12 +121,15 @@ export function listReservations(db, full = 1) {
         LEFT JOIN audit_log arrival ON arrival.id=(
           SELECT id FROM audit_log WHERE entity='reservation' AND entity_id=r.id
             AND action='check_in' AND user_id=r.checked_in_by ORDER BY id LIMIT 1)
-        LEFT JOIN audit_log departure ON departure.id=(
+        LEFT JOIN audit_log departure ON r.status='checked_out' AND departure.id=(
           SELECT id FROM audit_log WHERE entity='reservation' AND entity_id=r.id AND action='check_out' ORDER BY id DESC LIMIT 1)
         LEFT JOIN users closer ON closer.id=departure.user_id
+        LEFT JOIN reservation_departures recorded ON r.status='checked_out' AND recorded.reservation_id=r.id AND recorded.reversed_at IS NULL
+        LEFT JOIN cash_turns checkout_turn ON checkout_turn.id=recorded.turn_id
+        LEFT JOIN users shift_user ON shift_user.id=checkout_turn.user_id
         ORDER BY r.check_in,r.id`,
     )
-    .all()
+    .all(full)
     .map(({ creator_role, check_in_role, check_out_role, ...r }) => {
       const rates = nightRates(db, r.id);
       return {
@@ -233,6 +269,7 @@ function moveReservation(db, id, body, user) {
     for (const unit of units) insert.run(id, day, unit.id);
     const status = reopening ? "in_house" : r.status;
     db.prepare("UPDATE reservations SET check_out=?,status=? WHERE id=?").run(end, status, id);
+    if (reopening) reverseDeparture(db, id, user);
     if (rate !== null) setNightlyRates(db, { ...r, check_out: end }, day, end, rate);
     audit(db, user, "move_room", "reservation", id, before,
       reservationSnapshot(db, { ...r, status, check_out: end }, nightRates(db, id)));
@@ -240,7 +277,7 @@ function moveReservation(db, id, body, user) {
   });
 }
 
-export function saveReservation(db, body, user, id = null, extension = false, operational = false) {
+export function saveReservation(db, body, user, id = null, extension = false, operational = false, reopening = false) {
   return transaction(db, () => {
     const previous = id
       ? db.prepare("SELECT * FROM reservations WHERE id=?").get(id)
@@ -249,6 +286,30 @@ export function saveReservation(db, body, user, id = null, extension = false, op
     const previousRooms = previous ? roomAssignments(db, id) : [];
     const extras = previous ? addedGuests(db, id) : [];
     const moves = previous ? movesFor(db, id) : [];
+    if (reopening) {
+      if (previous.status !== "checked_out" || body.expected_check_out !== previous.check_out)
+        fail("La salida cambió. Vuelve a abrir la reserva.", 409);
+      const departure = db.prepare("SELECT id FROM reservation_departures WHERE reservation_id=? AND reversed_at IS NULL").get(id);
+      if ((departure?.id ?? null) !== body.expected_departure_id) fail("La salida cambió. Vuelve a abrir la reserva.", 409);
+      if (!extension) {
+        const day = localDay();
+        if (previous.check_out < day) fail("Alarga la estadía hasta una fecha futura para revertir esta salida.", 409);
+        const active = db.prepare("SELECT 1 FROM units u JOIN rooms r ON r.id=u.room_id WHERE u.id=? AND u.active=1 AND r.active=1");
+        const overlap = occupiedUnit(db);
+        for (const span of occupancyFor(db, id)) {
+          if (span.ends_on <= day) continue;
+          if (!active.get(span.unit_id) || overlap.get({ unit: span.unit_id, id,
+            start: span.starts_on < day ? day : span.starts_on, end: span.ends_on }))
+            fail("Una de las plazas de la reserva ya no está disponible.", 409);
+        }
+        const rates = nightRates(db, id);
+        const before = reservationSnapshot(db, previous, rates);
+        db.prepare("UPDATE reservations SET status='in_house' WHERE id=?").run(id);
+        reverseDeparture(db, id, user);
+        audit(db, user, "reopen_stay", "reservation", id, before, { ...before, status: "in_house" });
+        return { id };
+      }
+    }
     if (operational) {
       const allowed = previous.status === "pending" ? ["confirmed", "in_house"]
         : previous.status === "confirmed" ? ["in_house"] : previous.status === "in_house" ? ["checked_out"] : [];
@@ -261,18 +322,20 @@ export function saveReservation(db, body, user, id = null, extension = false, op
     }
     let extensionRate;
     if (extension) {
-      if (!["pending", "confirmed", "in_house"].includes(previous.status))
+      if (!reopening && !["pending", "confirmed", "in_house"].includes(previous.status))
         fail("Solo puedes alargar una reserva activa.", 409);
       if (body.expected_check_in !== previous.check_in || body.expected_check_out !== previous.check_out)
         fail("Las fechas de la reserva cambiaron. Vuelve a abrirla.", 409);
       const checkIn = date(body.check_in);
       const checkOut = date(body.check_out);
+      if (reopening && (checkIn !== previous.check_in || checkOut <= localDay() || checkOut <= previous.check_out))
+        fail("Conserva la llegada e indica una nueva salida futura.");
       if (checkIn > previous.check_in || checkOut < previous.check_out ||
           (checkIn === previous.check_in && checkOut === previous.check_out))
         fail("Agrega al menos una noche y conserva las fechas originales.");
       extensionRate = integer(body.extension_nightly_cents, "Tarifa de extensión", 0, MAX_NIGHTLY_CENTS);
       body = {
-        ...previous, check_in: checkIn, check_out: checkOut,
+        ...previous, check_in: checkIn, check_out: checkOut, status: reopening ? "in_house" : previous.status,
         room_assignments: previousRooms.length ? previousRooms : undefined,
         unit_ids: db.prepare("SELECT unit_id FROM allocations WHERE reservation_id=?")
           .all(id).map((row) => row.unit_id),
@@ -357,6 +420,8 @@ export function saveReservation(db, body, user, id = null, extension = false, op
     const operationDay = localDay();
     const directToday = !previous && platformId === 1 && start === operationDay;
     const status = directToday && requestedStatus === "confirmed" ? "in_house" : requestedStatus;
+    if (previous?.status === "checked_out" && status === "in_house" && !reopening)
+      fail("Usa Revertir salida para volver a abrir la estadía.", 409);
     const arrivalPayment = body.check_in_payment;
     const stayPayment = body.stay_payment;
     if (stayPayment != null && status === "cancelled")
@@ -605,13 +670,15 @@ export function saveReservation(db, body, user, id = null, extension = false, op
       const insert = db.prepare("INSERT INTO reservation_night_rates(reservation_id,day,nightly_cents) VALUES(?,?,?)");
       for (const [day, rate] of Object.entries(nextRates)) insert.run(id, day, rate);
     }
-    const checkingIn = status === "in_house" && previous?.status !== "in_house";
+    const checkingIn = !reopening && status === "in_house" && previous?.status !== "in_house";
     const checkingOut = status === "checked_out" && previous?.status !== "checked_out";
     if (checkingIn && !previous?.checked_in_by) {
       db.prepare("UPDATE reservations SET checked_in_by=?, checked_in_at=? WHERE id=?")
         .run(user.id, new Date().toISOString(), id);
     }
-    const action = !previous ? "create" : extension ? "extend" : checkingIn ? "check_in" :
+    if (previous?.status === "checked_out" && status !== "checked_out") reverseDeparture(db, id, user);
+    if (checkingOut) recordDeparture(db, { id, check_out: end }, user);
+    const action = !previous ? "create" : reopening ? "reopen_stay" : extension ? "extend" : checkingIn ? "check_in" :
       status === "cancelled" && previous.status !== status ? "cancel" :
       checkingOut ? "check_out" : body.bed_change ? "change_bed" : "update";
     const after = reservationSnapshot(db, db.prepare("SELECT * FROM reservations WHERE id=?").get(id), nextRates);
@@ -671,6 +738,9 @@ export function reservationModule(db) {
   );
   router.post("/:id/extend", (req, res) =>
     res.json(saveReservation(db, req.body, req.user, integer(Number(req.params.id), "Reserva"), true)),
+  );
+  router.post("/:id/reopen", (req, res) =>
+    res.json(saveReservation(db, req.body, req.user, integer(Number(req.params.id), "Reserva"), req.body.check_out !== undefined, false, true)),
   );
   router.post("/:id/operation", (req, res) =>
     res.json(saveReservation(db, req.body, req.user, integer(Number(req.params.id), "Reserva"), false, true)),

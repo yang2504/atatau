@@ -31,6 +31,7 @@ type Entry = {
 type Turn = {
   id: number | null; started_at: string | null; expires_at: string | null; ended_at: string | null;
   author: string; window_key: string | null; refresh_at?: string | null;
+  departures?: { reservation_id: number; guest_name: string; scheduled_at: string; recorded_at: string; automatic: number }[];
 };
 type HistoricalTurn = Turn & { id: number; started_at: string; expires_at: string };
 type ChangeFund = { balance_cents: number; initialized: boolean; entries: Entry[] };
@@ -382,6 +383,16 @@ export function Cash({ user, revision, summaryTarget, onReservation }: { user: U
           {turn.id === null ? " · Aún sin movimientos" : turn.ended_at ? " · Cerrado" : ""}
         </p>}
         {view === "current" && turn && !turn.started_at && <p className="muted turn-meta">El turno de este horario ya cerró. Revisa el horario en Turnos.</p>}
+        {!!turn?.departures?.length && <section className="ledger-summary" aria-label="Salidas del turno">
+          <h3>Salidas del turno</h3>
+          <ul className="summary-places">{turn.departures.map((departure) => <li key={departure.reservation_id}>
+            <button type="button" className="text-button" onClick={() => onReservation(departure.reservation_id)}>
+              {departure.guest_name} · Reserva #{departure.reservation_id}
+            </button>
+            <span>{departure.automatic ? "Automática" : "Manual"} · Prevista {localDateTime(departure.scheduled_at)}
+              {" · Registrada "}{localDateTime(departure.recorded_at)}</span>
+          </li>)}</ul>
+        </section>}
         <div className="tabs ledger-tabs" role="group" aria-label="Cuenta por medio de pago">
           <button className={account === "cash" ? "active" : ""} aria-pressed={account === "cash"}
             onClick={() => setAccount("cash")} disabled={busy}>Efectivo</button>

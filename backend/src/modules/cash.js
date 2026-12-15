@@ -166,6 +166,9 @@ export function cashModule(db, admin) {
   const turnColumns = `t.id,t.started_at,t.expires_at,
     COALESCE(t.closed_at, CASE WHEN t.expires_at<=? THEN t.expires_at END) AS ended_at,
     CASE WHEN u.role='superadmin' AND NOT ? THEN 'Atatau' ELSE t.user_name END AS author`;
+  const turnDepartures = db.prepare(`SELECT d.reservation_id,r.guest_name,d.scheduled_at,d.recorded_at,
+    d.recorded_by IS NULL AS automatic FROM reservation_departures d JOIN reservations r ON r.id=d.reservation_id
+    WHERE d.turn_id=? AND d.reversed_at IS NULL ORDER BY d.scheduled_at,r.guest_name,d.id`);
   router.get("/turns", (req, res) => {
     const before = req.query.before === undefined ? Number.MAX_SAFE_INTEGER :
       integer(Number(req.query.before), "Turno", 1, Number.MAX_SAFE_INTEGER);
@@ -174,7 +177,8 @@ export function cashModule(db, admin) {
         EXISTS (SELECT 1 FROM cash_entries WHERE turn_id=t.id) OR
         EXISTS (SELECT 1 FROM folio_payments WHERE turn_id=t.id) OR
         EXISTS (SELECT 1 FROM pop_movements WHERE turn_id=t.id AND folio_service_id IS NULL) OR
-        EXISTS (SELECT 1 FROM folio_refunds WHERE turn_id=t.id)
+        EXISTS (SELECT 1 FROM folio_refunds WHERE turn_id=t.id) OR
+        EXISTS (SELECT 1 FROM reservation_departures WHERE turn_id=t.id AND reversed_at IS NULL)
       ) ORDER BY t.id DESC LIMIT 50`)
       .all(new Date().toISOString(), canSeeSuperadmin(req.user), before,
         Number(req.user.role !== "receptionist"), req.user.id));
@@ -188,15 +192,16 @@ export function cashModule(db, admin) {
         id: turn.id, started_at: turn.started_at, expires_at: turn.expires_at,
         ended_at: null, author: turn.user_name, window_key: turn.window_key, refresh_at: turn.refresh_at ?? turn.expires_at,
         entries: turn.id ? listTurn.all(full, box, turn.id) : [],
+        departures: box === "petty" && turn.id ? turnDepartures.all(turn.id) : [],
       } : { id: null, started_at: null, expires_at: null, ended_at: null, author: req.user.name, window_key: null,
-        refresh_at: null, entries: [] });
+        refresh_at: null, entries: [], departures: [] });
     }
     const id = integer(Number(req.params.id), "Turno", 1, Number.MAX_SAFE_INTEGER);
     const turn = db.prepare(`SELECT ${turnColumns},t.window_key FROM cash_turns t JOIN users u ON u.id=t.user_id
       WHERE t.id=? AND (? OR t.user_id=?)`)
       .get(new Date().toISOString(), full, id, Number(req.user.role !== "receptionist"), req.user.id);
     if (!turn) fail("Turno inexistente.", 404);
-    res.json({ ...turn, entries: listTurn.all(full, box, id) });
+    res.json({ ...turn, entries: listTurn.all(full, box, id), departures: box === "petty" ? turnDepartures.all(id) : [] });
   });
   router.get("/monthly", admin, (req, res) => {
     const month = req.query.month;

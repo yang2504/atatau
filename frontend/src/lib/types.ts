@@ -53,6 +53,13 @@ export type Reservation = {
   checked_in_by_name: string | null;
   checked_in_at: string | null;
   checked_out_by_name: string | null;
+  departure_id: number | null;
+  checked_out_at: string | null;
+  checkout_scheduled_at: string | null;
+  checkout_turn_id: number | null;
+  checkout_turn_name: string | null;
+  checkout_turn_start: string | null;
+  checkout_turn_end: string | null;
   lodging_paid_cents: number;
   lodging_adjustment_cents: number;
   camilo: number;

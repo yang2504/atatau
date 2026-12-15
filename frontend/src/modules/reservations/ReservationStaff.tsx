@@ -17,6 +17,14 @@ export function ReservationStaff({ reservation }: { reservation: Reservation }) 
       {code === "E" && reservation.checked_in_at && <dd className="cell-sub">
         {localDateTime(reservation.checked_in_at)}
       </dd>}
+      {code === "S" && reservation.checked_out_at && <dd className="cell-sub">
+        Registrada el {localDateTime(reservation.checked_out_at)}
+      </dd>}
+      {code === "S" && reservation.checkout_scheduled_at && <dd className="cell-sub">
+        {reservation.checkout_turn_id && reservation.checkout_turn_start && reservation.checkout_turn_end
+          ? `Turno #${reservation.checkout_turn_id} · ${reservation.checkout_turn_name} · ${localDateTime(reservation.checkout_turn_start)} → ${localDateTime(reservation.checkout_turn_end)}`
+          : "Sin turno asignado en el horario de salida"}
+      </dd>}
     </div>)}
   </dl>;
 }

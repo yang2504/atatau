@@ -220,6 +220,13 @@ export function openDatabase(
       db.exec("PRAGMA user_version = 25");
     });
   }
+  if (db.prepare("PRAGMA user_version").get().user_version < 26) {
+    transaction(db, () => {
+      if (db.prepare("PRAGMA user_version").get().user_version >= 26) return;
+      db.exec(readFileSync(new URL("./026-reservation-departures.sql", import.meta.url), "utf8"));
+      db.exec("PRAGMA user_version = 26");
+    });
+  }
   db.prepare(
     "INSERT OR IGNORE INTO platforms (id,name,active) VALUES (1,'Sin reserva / directo',1),(2,'Booking',1),(3,'Hostelworld',1)",
   ).run();

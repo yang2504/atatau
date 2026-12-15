@@ -31,6 +31,8 @@ export function ReservationForm({
   onMove?: (reservation: Reservation) => void;
 }) {
   const r = reservation;
+  const [reopening, setReopening] = useState(false);
+  const [reopenError, setReopenError] = useState("");
   const [bedDay] = useState(today);
   const currentSpans = r?.occupancy.filter((span) => span.starts_on <= bedDay && span.ends_on > bedDay) ?? [];
   const editingBeds = r?.status === "in_house" && data.rooms.some((room) => room.type === "dorm" &&
@@ -146,6 +148,37 @@ export function ReservationForm({
     if (!assignments.length && draft?.unit_id && initialRoom && !conflicting.has(draft.unit_id))
       setAssignments([{ room_id: initialRoom.id, unit_ids: [draft.unit_id], pax: 1 }]);
     setGroup(true);
+  }
+
+  async function reopenStay(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!r || busy) return;
+    const fields = new FormData(event.currentTarget);
+    const newCheckout = fields.get("check_out");
+    setBusy(true);
+    setReopenError("");
+    setError("");
+    let applied = false;
+    try {
+      await api(`/reservations/${r.id}/reopen`, {
+        expected_check_in: r.check_in,
+        expected_check_out: r.check_out,
+        expected_departure_id: r.departure_id,
+        check_in: newCheckout ? r.check_in : undefined,
+        check_out: newCheckout || undefined,
+        extension_nightly_cents: newCheckout ? cents(String(fields.get("rate"))) : undefined,
+      });
+      applied = true;
+      setReopening(false);
+      setSaved(true);
+      await onSaved();
+      onClose();
+    } catch (error) {
+      if (applied) setError("La salida se revirtió. Actualiza la vista para ver el cambio.");
+      else setReopenError((error as Error).message);
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function submit(e: FormEvent<HTMLFormElement>) {
@@ -602,6 +635,8 @@ export function ReservationForm({
           {r?.status === "in_house" && <button className="button secondary" value="checked_out" disabled={busy}>
             {collect ? "Registrar salida y pagar estadía" : "Registrar salida"}
           </button>}
+          {r?.status === "checked_out" && <button type="button" className="button secondary" disabled={busy}
+            onClick={() => { setReopenError(""); setReopening(true); }}>Revertir salida</button>}
           {canArrive && <button className="button secondary" value="in_house" disabled={busy || (group && !groupReady)}>
             {r?.status === "pending" ? "Confirmar y registrar llegada" : "Registrar llegada"}
             {collect && (arrivalMethod === "A/C CAMILO" ? " · A/C CAMILO" : " con pago")}
@@ -640,6 +675,23 @@ export function ReservationForm({
         )}
         </>}
       </form>}
+      {reopening && r && <Modal title="Revertir salida" onClose={() => { if (!busy) setReopening(false); }}>
+        <form className="form-stack" onSubmit={reopenStay}>
+          <ErrorBox message={reopenError} />
+          <p>{r.guest_name} volverá a figurar como huésped en casa. Los cobros registrados se conservan.</p>
+          {r.check_out < today() && <>
+            <p className="form-note">La salida prevista ya pasó. Registra la nueva fecha de salida y la tarifa de las noches adicionales.</p>
+            <label>Nueva salida<input type="date" name="check_out" min={addDays(today(), 1)}
+              defaultValue={addDays(today(), 1)} required /></label>
+            <label>Tarifa por noche adicional (Bs)<input name="rate" inputMode="decimal"
+              pattern="[0-9]{1,7}([.,][0-9]{1,2})?" required /></label>
+          </>}
+          <div className="modal-actions">
+            <button type="button" className="button secondary" disabled={busy} onClick={() => setReopening(false)}>Cancelar</button>
+            <button className="button primary" disabled={busy}>Confirmar reversión</button>
+          </div>
+        </form>
+      </Modal>}
     </Modal>
   );
 }

@@ -49,6 +49,10 @@ El alta y la edición de grupos envían `room_assignments` con `room_id`, `pax` 
 
 ## Contratos API
 
+La migración 026 agrega `reservation_departures` con fecha prevista, fecha de registro, responsable si fue manual y turno asignado cuando se puede identificar. El servidor cierra las estadías con estado `in_house` y `check_out` anterior al día local al iniciar y cada 30 segundos. El registro de la salida y el cambio de estado se guardan juntos. El turno se busca alrededor de las 12:00 de Bolivia de la fecha prevista y queda disponible en `GET /api/cash/turns/:id`.
+
+`POST /api/reservations/:id/reopen` verifica que la salida siga vigente. Para una salida vencida acepta los campos de extensión y valida las plazas y el nuevo rango en la misma transacción que revierte el registro. Las hojas de consumo mantienen sus cobros.
+
 `POST /api/cash` admite `cash_box: "reserve"` para registrar efectivo en Bs en Caja Chica después del aporte inicial del superadministrador. La migración 025 conserva los identificadores y turnos de los movimientos existentes. Los nuevos movimientos de Caja Chica son acumulados y se guardan con autor y sin turno. El alta, la corrección y la anulación validan en la misma transacción cualquier reducción de saldo. `GET /api/cash/change-fund` devuelve el saldo acumulado y el historial, incluidos ingresos, egresos, vueltos y anulaciones.
 
 `PUT /api/reservations/:id` acepta `bed_change` con `day` (hoy en Bolivia) y `changes`, una lista de objetos con `slot`, `from` y `to`. Cada tramo de `occupancy` identifica su plaza estable con `slot`, la asignación inicial con `original_unit_id` y al huésped incorporado, si corresponde, con `guest_id`. La migración 024 aplica estos cambios sobre los tramos de ocupación. La actualización valida la cama de origen y la disponibilidad del destino dentro de la misma transacción que registra la auditoría.

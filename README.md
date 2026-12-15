@@ -1,6 +1,6 @@
 # Hostel Atatau
 
-Versión **v1.23.0** · 15 de diciembre de 2026. El ZIP de Windows incluye `VERSION.txt` para identificar la versión instalada.
+Versión **v1.24.0** · 15 de diciembre de 2026. El ZIP de Windows incluye `VERSION.txt` para identificar la versión instalada.
 
 Sistema web local para recepción. **Primera base funcional**, con React + TypeScript + Vite en `frontend/` y Node.js + Express + SQLite en `backend/`. Los datos se guardan en un archivo local; no se usa ningún servicio externo para operar.
 
@@ -60,7 +60,9 @@ Para generar el paquete de Windows desde el código, instala las dependencias co
 - Cada reserva muestra las iniciales de quien registró su estado actual con **R** para reserva, **E** para entrada y **S** para salida. Al abrir la reserva o su hoja se ven los responsables de cada etapa. Las salidas anteriores al registro de auditoría pueden aparecer sin responsable.
 - Privadas completas y dormitorios con camas individuales. Administración puede editar el nombre y la capacidad desde **Habitaciones**, además de habilitar e inhabilitar.
 - El calendario indica las camas libres sobre el total de cada dormitorio para cada fecha. En privadas muestra si la habitación está libre u ocupada.
+- Abre **Leyenda e instrucciones** debajo del calendario para consultar el significado de los iconos, los colores y cómo arrastrar una reserva.
 - La barra superior permanece visible al desplazarse. **Buscar huésped** muestra resultados en vivo y abre reservas u hojas de consumo. Incluye acompañantes y búsquedas sin tildes. El menú lateral agrupa las pantallas por área.
+- **Reservas** se muestra en páginas de diez. Combina la búsqueda con los filtros **En casa**, **Reservas**, **Salidas** y **Canceladas**. El filtro **Reservas** reúne pendientes y confirmadas. **Salidas** incluye las pendientes del día y las registradas.
 - La interfaz usa texto base de 18 px con la configuración predeterminada del navegador. Los botones, pestañas y estados tienen colores de mayor contraste y un indicador visible al navegar con el teclado.
 - **Tipos de cambio** destaca el importe oficial en bolivianos por dólar, su estado de vigencia y la hora de la última consulta exitosa. Si falla la consulta, muestra el último dato guardado con un aviso. La conversión de tarifas usa la misma consulta.
 - Reservas con responsable, PAX, acompañantes opcionales, canal, fechas, notas y estado. Detección de cruces en backend dentro de una transacción.
@@ -119,6 +121,10 @@ El cobro rápido de entrada muestra quién cobró en el comprobante y en las noc
 Una reserva nueva del canal **Sin reserva / directo** con llegada hoy ofrece **Registrar entrada** en el mismo formulario. También puedes cobrar el hospedaje en ese paso o elegir **Aún no, guardar pendiente** si el huésped todavía no llegó. Para otros canales y fechas, las reservas confirmadas y pendientes apartan disponibilidad y permiten registrar la llegada aparte.
 
 El calendario muestra las fechas reservadas incluso después de registrar la salida, para conservar el historial. Si alguien sale antes, ajustar la fecha de salida al registrar ese cambio. Las reservas canceladas liberan disponibilidad, conservando sus huéspedes y hojas. Los contadores muestran PAX **asignados por fecha**, incluyendo reservas confirmadas; no sustituyen el estado de check-in.
+
+Si se marcó una salida por error, abre **Reservas → Editar → Revertir salida**. Si la fecha de salida ya pasó, confirma la fecha nueva y la tarifa de las noches adicionales. Atatau comprueba la disponibilidad antes de alargar la reserva. Los cobros ya registrados permanecen en la hoja.
+
+Atatau registra automáticamente la salida de los huéspedes que siguen **En casa** desde el día siguiente a la fecha prevista, si la estadía no se alargó. Si el sistema estaba cerrado, procesa las salidas al abrirlo. La salida se asigna al turno programado que cubre las **12:00 de Bolivia de la fecha prevista** y se ve en **Caja del turno → Historial de turnos → Salidas del turno**. Si no hay un turno identificable, la reserva indica que la salida está sin turno asignado. Antes de instalar una versión con la migración 026, respalda la carpeta de datos con Atatau cerrado.
 
 En una reserva activa, **Ampliar huéspedes** permite agregar a una persona desde el día en que se incorpora hasta la salida prevista. Elige una plaza en un cuarto de la misma reserva e indica la tarifa adicional por noche, que puede ser cero. El calendario ocupa la cama desde esa fecha y la hoja conserva los abonos anteriores. En modalidad individual, el nuevo huésped tiene su propia hoja con cargos desde su incorporación.
 

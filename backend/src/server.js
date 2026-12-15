@@ -1,6 +1,7 @@
 import { createApp } from "./app.js";
 import { openDatabase } from "./core/database.js";
 import { closeOpenTurns } from "./modules/users.js";
+import { closeExpiredStays } from "./modules/reservations.js";
 import { createServer } from "node:http";
 import { execFile } from "node:child_process";
 
@@ -22,6 +23,12 @@ await new Promise((resolve) => {
 });
 if (!server.listening) process.exit(1);
 const db = openDatabase();
+function updateDepartures() {
+  try { closeExpiredStays(db); }
+  catch (error) { console.error("No se pudieron registrar las salidas automáticas.", error); }
+}
+updateDepartures();
+const departureTimer = setInterval(updateDepartures, 30_000);
 server.on("request", createApp(db));
 const address = `http://${host}:${port}`;
 console.log(`Hostel Atatau · ${address}`);
@@ -31,6 +38,7 @@ let stopping = false;
 function stop() {
   if (stopping) return;
   stopping = true;
+  clearInterval(departureTimer);
   server.close(() => {
     closeOpenTurns(db);
     db.close();

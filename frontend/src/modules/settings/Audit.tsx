@@ -17,7 +17,7 @@ type Event = {
 
 const actions: Record<string, string> = {
   create: "Creación", update: "Edición", check_in: "Llegada", check_out: "Salida",
-  cancel: "Cancelación", extend: "Extensión", add_guest: "Huésped incorporado",
+  cancel: "Cancelación", extend: "Extensión", reopen_stay: "Salida revertida", add_guest: "Huésped incorporado",
   move_room: "Cambio de habitación", change_bed: "Cambio de cama", lodging_rate: "Ajuste de tarifa", void: "Anulación",
   replace: "Corrección de abono", create_stay_payment: "Cobro de estadía", refund: "Reembolso", delete: "Retiro",
 };

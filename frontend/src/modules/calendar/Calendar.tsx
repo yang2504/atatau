@@ -414,7 +414,8 @@ export function Calendar({
           </div>
         </>
       )}
-      <div className="calendar-footer">
+      <details className="calendar-footer">
+        <summary>Leyenda e instrucciones</summary>
         <div className="legend">
           <span>＋ Alargar estadía</span>
           <span><Icon name="receipt" size={13} /> Hojas de consumo</span>
@@ -440,7 +441,7 @@ export function Calendar({
           Arrastra sobre días libres para reservar · Arrastra una reserva para
           moverla
         </p>
-      </div>
+      </details>
     </section>
   );
 }

@@ -929,12 +929,18 @@ small {
   flex-shrink: 0;
 }
 .calendar-footer {
-  padding: 14px 20px;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
+  padding: 8px 20px;
+  border-top: 1px solid var(--border);
+}
+.calendar-footer > summary {
+  width: fit-content;
+  padding-block: 5px;
+  color: var(--green-dark);
+  font-weight: 650;
+  cursor: pointer;
+}
+.calendar-footer[open] > summary {
+  margin-bottom: 8px;
 }
 .legend {
   display: flex;
@@ -964,7 +970,7 @@ small {
   background: #c6c7bb;
 }
 .calendar-footer p {
-  margin: 0;
+  margin: 8px 0 0;
   font-size: .8125rem;
   color: #52614c;
 }
@@ -1467,6 +1473,103 @@ td strong {
 }
 .table-scroll tbody tr:nth-child(even) { background: #fafbf7; }
 .table-scroll tbody tr:hover { background: #f0f5ed; }
+.reservation-list { container-type: inline-size; }
+.reservation-list-controls { padding: 20px; }
+.reservation-list-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.reservation-list-heading h2 { scroll-margin-top: 115px; }
+.reservation-list-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: min(100%, 20rem);
+  color: var(--green-dark);
+}
+.reservation-list-search svg { flex: none; }
+.reservation-list-search input { width: 100%; }
+.reservation-list-filters { margin: 16px 0 0; }
+.reservation-list-filters button span {
+  margin-inline-start: 4px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+.reservation-list-table { table-layout: fixed; white-space: normal; }
+.reservation-list-table :is(th, td) {
+  padding: 14px 12px;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+.reservation-list-table :is(th, td):first-child { padding-inline-start: 20px; }
+.reservation-list-table :is(th, td):last-child { padding-inline-end: 20px; }
+.reservation-list-table th:nth-child(1) { width: 23%; }
+.reservation-list-table th:nth-child(2) { width: 22%; }
+.reservation-list-table th:nth-child(3) { width: 24%; }
+.reservation-list-table th:nth-child(4) { width: 18%; }
+.reservation-list-table th:nth-child(5) { width: 13%; }
+.reservation-list-table tbody tr:nth-child(even) { background: #fafbf7; }
+.reservation-list-table tbody tr:hover { background: #f0f5ed; }
+.reservation-list-table .tag { white-space: normal; }
+.reservation-list-rooms > div + div { margin-top: 8px; }
+.reservation-list-mobile-label { display: none; }
+.reservation-list-pagination {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+  padding: 14px 20px;
+  border-top: 1px solid var(--border);
+  color: var(--muted);
+  font-size: .875rem;
+}
+.reservation-list-pagination .row-actions { flex-wrap: wrap; gap: 8px; }
+.reservation-list-pagination .button { min-height: 40px; }
+@container (max-width: 46rem) {
+  .reservation-list-table, .reservation-list-table tbody { display: block; }
+  .reservation-list-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .reservation-list-table tbody tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: "guest edit" "stay status" "rooms rooms";
+    align-items: start;
+    gap: 12px 10px;
+    padding: 14px;
+    border-top: 1px solid var(--border);
+  }
+  .reservation-list-table tbody td { min-width: 0; padding: 0; border: 0; }
+  .reservation-list-table tbody td:is(:first-child, :last-child) { padding-inline: 0; }
+  .reservation-list-guest { grid-area: guest; }
+  .reservation-list-stay { grid-area: stay; }
+  .reservation-list-rooms { grid-area: rooms; }
+  .reservation-list-status { grid-area: status; min-width: 0; max-width: 8rem; }
+  .reservation-list-edit { grid-area: edit; justify-self: end; }
+  .reservation-list-mobile-label {
+    display: block;
+    margin-bottom: 3px;
+    color: var(--muted);
+    font-size: .8125rem;
+    font-weight: 650;
+  }
+}
+@container (max-width: 23rem) {
+  .reservation-list-controls, .reservation-list-pagination { padding: 12px; }
+  .reservation-list-filters button { padding-inline: 10px; }
+  .reservation-list-table tbody tr {
+    grid-template-areas: "guest edit" "status status" "stay stay" "rooms rooms";
+  }
+  .reservation-list-status { max-width: none; }
+}
 .table-id {
   display: flex;
   align-items: center;
@@ -1927,9 +2030,6 @@ details[open] summary {
   }
   .settings-grid {
     grid-template-columns: 1fr;
-  }
-  .calendar-footer {
-    flex-wrap: wrap;
   }
   .topbar-date {
     font-size: .8125rem;
@@ -2501,8 +2601,7 @@ details[open] summary {
   .calendar-expand span { display: none; }
   .calendar-page .page-heading { flex-direction: row; align-items: center; gap: 9px; }
   .calendar-page .page-heading-main { gap: 8px; }
-  .calendar-page .page-heading p,
-  .calendar-page .calendar-footer p { display: none; }
+  .calendar-page .page-heading p { display: none; }
   .calendar-page .page-heading > .button { margin-top: 0; padding-inline: 9px; gap: 5px; }
   .calendar-page .stat { gap: 7px; --metric-wave: 72px 34px; }
   .calendar-page .stat .metric-label { font-size: .8125rem; }

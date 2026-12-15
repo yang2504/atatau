@@ -1,5 +1,22 @@
 # Cambios y decisiones importantes
 
+## 2026-12-15 — Filtros y páginas en Reservas
+
+- La lista muestra diez reservas por página y filtros de estado que se combinan con la búsqueda. **Salidas** incluye las pendientes de hoy y las registradas.
+- En pantallas estrechas, las filas se reorganizan para mostrar los datos y el botón **Editar** sin desplazamiento horizontal.
+- Pasaron TypeScript y la compilación. En Chrome se comprobaron dos páginas de resultados, la búsqueda, los filtros y la apertura de **Editar** con anchos entre 320 y 1440 px.
+
+## 2026-12-15 — Leyenda plegable del calendario
+
+- La leyenda y las instrucciones quedan plegadas al abrir el calendario. Se consultan desde **Leyenda e instrucciones**.
+
+## 2026-12-15 — Reversión y registro automático de salidas
+
+- Recepción puede revertir una salida desde la reserva. Para una fecha de salida vencida, la reversión requiere ampliar la estadía y comprobar su disponibilidad. Los cobros permanecen registrados.
+- Una estadía sin ampliar se cierra desde el día siguiente a la salida prevista. Atatau toma las 12:00 de Bolivia de la fecha prevista para asignar el turno y distingue esa fecha del momento de registro.
+- La migración 026 crea el registro de salidas y reversiones. Respaldar los datos con la aplicación cerrada antes de instalar la actualización en recepción.
+- Se verificaron la compilación, la prueba de salidas y los flujos de reversión e historial del turno en Chrome con una base temporal. Cambios incluidos en v1.24.0.
+
 ## 2026-12-15 — Tamaño de texto y contraste
 
 - Se aumentó el tamaño base a 18 px con unidades relativas en botones, formularios, tablas, etiquetas y calendario. Se oscurecieron los textos secundarios y se hizo más visible la pestaña seleccionada y el foco del teclado.
