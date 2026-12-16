@@ -66,6 +66,8 @@ export type Reservation = {
   camilo: number;
   folio_balance_cents: number;
   folio_mode: "shared" | "individual";
+  group_folio_by_room: number;
+  room_folios: { id: number; room_id: number; pax: number; nightly_cents: number; balance_cents: number }[];
   folio_holder: string;
   comments: string;
   nightly_cents: number | null;
@@ -106,6 +108,8 @@ export type Folio = {
   check_out: string;
   status: string;
   folio_mode: string;
+  assigned_room_id: number | null;
+  room_pax: number | null;
   guest_id: number | null;
   platform_name: string;
   nightly_cents: number | null;

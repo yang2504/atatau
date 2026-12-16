@@ -1,6 +1,6 @@
 # Hostel Atatau
 
-Versión **v1.25.0** · 15 de diciembre de 2026. El ZIP de Windows incluye `VERSION.txt` para identificar la versión instalada.
+Versión **v1.26.0** · 16 de diciembre de 2026. El ZIP de Windows incluye `VERSION.txt` para identificar la versión instalada.
 
 Sistema web local para recepción. **Primera base funcional**, con React + TypeScript + Vite en `frontend/` y Node.js + Express + SQLite en `backend/`. Los datos se guardan en un archivo local; no se usa ningún servicio externo para operar.
 
@@ -109,7 +109,9 @@ La estadía usa `[entrada, salida)`: entrada el 1 y salida el 5 equivale a cuatr
 
 Para reservar varios cuartos, abre **Nueva reserva → Reserva de grupo**. Escribe el nombre de la persona encargada y elige las fechas comunes. En **Agregar habitación o dormitorio**, selecciona cada cuarto disponible. Indica cuántas personas van en cada privada y elige las camas en cada dormitorio. Los nombres de los huéspedes son opcionales.
 
-Ingresa la **tarifa total del grupo por noche**. Si todas las habitaciones tienen una tarifa sugerida, el formulario suma sus importes. Puedes registrar un adelanto al crear la reserva y revisar el total, el adelanto y el saldo antes de guardar. En el calendario todos los cuartos muestran el mismo número de grupo al abrir el detalle. Desde cualquiera de ellos puedes acceder a la misma hoja. Usa **Registrar adelanto** en la hoja para pagos adicionales antes de la llegada.
+En **Hojas de consumo del grupo**, elige **Una hoja conjunta** o **Una hoja por habitación o dormitorio** al crear la reserva. Con una hoja conjunta, puedes fijar una tarifa total por noche y registrar un adelanto al guardar. Con hojas por habitación, indica el importe por noche para cada cuarto. Después de guardar, abre la reserva para ver su PAX, tarifa y saldo por habitación. Usa **Abrir hoja** junto al cuarto para registrar sus servicios y pagos, incluidos adelantos. Todos los cuartos conservan el número y el titular de la reserva grupal.
+
+Al ampliar la estadía o ajustar la tarifa de un grupo con hojas por habitación, el importe total de las noches afectadas se reparte en proporción a las tarifas base. Si todas son cero, se reparte según PAX. El sistema conserva cada abono y valida el saldo de su propia hoja. La modalidad se decide al crear la reserva. Antes de instalar una versión con la migración 028, respalda los datos con Atatau cerrado.
 
 Desde **Hojas de consumo**, abre una hoja, elige **Abonar** en la fila de la noche o servicio y registra importe, fecha y medio de pago. **A/C** suma los abonos activos del cargo. Cualquier rol puede anular un abono incorrecto desde su historial. Las noches con abonos vigentes deben conservarse en el rango y mantienen la tarifa acordada.
 

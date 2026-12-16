@@ -263,10 +263,11 @@ export default function App() {
     await refresh();
     setError("");
   }
-  function openReservationFolios(reservation: Reservation) {
-    const folios = data.folios.filter((folio) => folio.reservation_id === reservation.id);
+  function openReservationFolios(reservation: Reservation, roomId?: number) {
+    const folios = data.folios.filter((folio) => folio.reservation_id === reservation.id &&
+      (roomId === undefined || folio.assigned_room_id === roomId));
     if (!folios.length) return;
-    setEditor(null);
+    if (roomId === undefined) setEditor(null);
     if (folios.length === 1) setSelectedFolio(folios[0]);
     else setFolioReservation(reservation);
   }
@@ -587,7 +588,7 @@ export default function App() {
               setSelectedFolio(folio);
             }}>
               <Icon name="receipt" size={17} />
-              <span><strong>{folio.title}</strong><small>Hoja #{folio.id}</small></span>
+              <span><strong>{folio.title}</strong><small>Hoja #{folio.id}{folio.room_pax === null ? "" : ` · ${folio.room_pax} PAX`}</small></span>
             </button>)}
         </div>
       </Modal>}

@@ -31,7 +31,7 @@ export function Calendar({
   onCreate: (draft: Draft) => void;
   onEdit: (r: Reservation) => void;
   onExtend: (r: Reservation) => void;
-  onFolio: (r: Reservation) => void;
+  onFolio: (r: Reservation, roomId?: number) => void;
   onMove: (r: Reservation, unit: number, date: string) => Promise<void>;
   onRooms: () => void;
 }) {
@@ -332,6 +332,8 @@ export function Calendar({
                           const roomPax = (place?.pax ?? r.pax) +
                             r.added_guests.filter((guest) => room.units.some((item) => item.id === guest.unit_id) && guest.joined_on < end).length;
                           const canOpenFolio = (moved || !!extra || (place?.unit_ids[0] ?? r.unit_ids[0]) === span.original_unit_id) && hasFolio.has(r.id);
+                          const roomFolio = r.room_folios.find((folio) => folio.room_id === room.id);
+                          const hasDebt = (roomFolio?.balance_cents ?? r.folio_balance_cents) > 0;
                           const staff = reservationStaff(r);
                           const responsible = staff[r.status === "checked_out" ? 2 : r.status === "in_house" ? 1 : 0];
                           const initials = responsible.name?.split(/\s+/).slice(0, 2)
@@ -395,9 +397,9 @@ export function Calendar({
                             </button>
                             {(extendable || canOpenFolio) && <div className="reservation-actions" style={{ gridColumn: right + 1 }}>
                               {canOpenFolio && <button type="button"
-                                className={r.folio_balance_cents > 0 ? "folio-has-debt" : undefined}
-                                aria-label={`Abrir hoja de consumo de ${r.guest_name}${r.folio_balance_cents > 0 ? " · Con saldo pendiente" : ""}`}
-                                title={r.folio_balance_cents > 0 ? "Hoja con saldo pendiente" : "Hojas de consumo"} onClick={() => onFolio(r)}><Icon name="receipt" size={14} /></button>}
+                                className={hasDebt ? "folio-has-debt" : undefined}
+                                aria-label={`Abrir hoja de consumo de ${roomFolio ? room.name : r.guest_name}${hasDebt ? " · Con saldo pendiente" : ""}`}
+                                title={hasDebt ? "Hoja con saldo pendiente" : "Hojas de consumo"} onClick={() => onFolio(r, roomFolio?.room_id)}><Icon name="receipt" size={14} /></button>}
                               {extendable && <button type="button"
                                 aria-label={`Alargar estadía de ${r.guest_name}`}
                                 title="Alargar estadía" onClick={() => onExtend(r)}><Icon name="plus" size={14} /></button>}

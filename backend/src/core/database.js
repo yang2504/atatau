@@ -241,6 +241,13 @@ export function openDatabase(
       });
     } finally { db.exec("PRAGMA legacy_alter_table = OFF; PRAGMA foreign_keys = ON;"); }
   }
+  if (db.prepare("PRAGMA user_version").get().user_version < 28) {
+    transaction(db, () => {
+      if (db.prepare("PRAGMA user_version").get().user_version >= 28) return;
+      db.exec(readFileSync(new URL("./028-group-room-folios.sql", import.meta.url), "utf8"));
+      db.exec("PRAGMA user_version = 28");
+    });
+  }
   db.prepare(
     "INSERT OR IGNORE INTO platforms (id,name,active) VALUES (1,'Sin reserva / directo',1),(2,'Booking',1),(3,'Hostelworld',1)",
   ).run();

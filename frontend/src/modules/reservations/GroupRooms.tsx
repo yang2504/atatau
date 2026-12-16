@@ -1,12 +1,13 @@
 import { Icon } from "../../components/UI";
 import type { Room, RoomAssignment } from "../../lib/types";
 
-export function GroupRooms({ rooms, assignments, occupied, datesReady, historical, onChange }: {
+export function GroupRooms({ rooms, assignments, occupied, datesReady, historical, fixedRooms, onChange }: {
   rooms: Room[];
   assignments: RoomAssignment[];
   occupied: Set<number>;
   datesReady: boolean;
   historical: boolean;
+  fixedRooms: boolean;
   onChange: (assignments: RoomAssignment[]) => void;
 }) {
   const selected = new Set(assignments.map((assignment) => assignment.room_id));
@@ -30,14 +31,14 @@ export function GroupRooms({ rooms, assignments, occupied, datesReady, historica
             <div className="group-room-heading">
               <span>{room.type === "private" ? `Privada · ${room.capacity} plazas`
                 : `Dormitorio · ${assignment.pax} ${assignment.pax === 1 ? "cama elegida" : "camas elegidas"}`}</span>
-              {!historical && <button type="button" className="text-button" aria-label={`Quitar ${room.name}`}
+              {!historical && !fixedRooms && <button type="button" className="text-button" aria-label={`Quitar ${room.name}`}
                 onClick={() => onChange(assignments.filter((item) => item.room_id !== room.id))}>Quitar</button>}
             </div>
             {room.type === "private" ? (
               <label className="group-room-pax">
                 Personas en {room.name}
                 <input type="number" min={1} max={historical ? undefined : room.capacity} required
-                  value={assignment.pax || ""} disabled={historical}
+                  value={assignment.pax || ""} disabled={historical || fixedRooms}
                   onChange={(event) => update({ pax: Number(event.target.value) })} />
               </label>
             ) : (
@@ -67,7 +68,7 @@ export function GroupRooms({ rooms, assignments, occupied, datesReady, historica
           </fieldset>
         );
       })}
-      {!historical && <label className="group-add-room">
+      {!historical && !fixedRooms && <label className="group-add-room">
         <span><Icon name="plus" size={16} /> Agregar habitación o dormitorio</span>
         <select value="" disabled={!datesReady || !available.some((room) => free(room).length)}
           onChange={(event) => {

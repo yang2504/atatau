@@ -83,7 +83,8 @@ export function AddGuest({ reservation: r, data, onSaved, onClose }: {
       {validDay && !available.length && <p className="error">No hay plazas libres hasta la salida en los cuartos de esta reserva.</p>}
       {nights > 0 && amount !== null && <div className="group-booking-summary" aria-live="polite">
         <strong>{nights} {nights === 1 ? "noche" : "noches"} · Total adicional {money(nights * amount)}</strong>
-        <p>{r.folio_mode === "shared" ? "Se suma a la hoja de consumo de la reserva." : "Se registra en una hoja individual para este huésped."}</p>
+        <p>{r.group_folio_by_room ? "Se suma a la hoja de la habitación elegida."
+          : r.folio_mode === "shared" ? "Se suma a la hoja de consumo de la reserva." : "Se registra en una hoja individual para este huésped."}</p>
       </div>}
     </>}
     <div className="modal-actions">

@@ -22,7 +22,7 @@ export function Folios({
   const roomsByFolio = new Map(data.folios.map((folio) => {
     const reservation = byId.get(folio.reservation_id);
     const assignments = reservation?.room_assignments ?? [];
-    const ids = reservation?.moves.length ? data.rooms.filter((room) => room.units.some((unit) =>
+    const ids = folio.assigned_room_id !== null ? [folio.assigned_room_id] : reservation?.moves.length ? data.rooms.filter((room) => room.units.some((unit) =>
       reservation.occupancy.some((span) => span.unit_id === unit.id))).map((room) => room.id)
       : assignments.length ? assignments.map((item) => item.room_id) : [folio.room_id];
     return [folio.id, ids.flatMap((id) => {
@@ -124,7 +124,7 @@ export function Folios({
                   <td>
                     <strong className="table-id"><Icon name="book" size={16} />{f.title}</strong>
                     <small className="cell-sub">
-                      Hoja #{f.id} · Reserva #{f.reservation_id} · {f.folio_mode === "shared" ? "Cuenta del grupo" : "Individual"}
+                      Hoja #{f.id} · Reserva #{f.reservation_id} · {f.assigned_room_id !== null ? "Cuenta por habitación" : f.folio_mode === "shared" ? "Cuenta del grupo" : "Individual"}
                     </small>
                   </td>
                   <td>{folioRooms(f).map((room) => room.name).join(" · ") || f.room_name || "Sin asignación"}</td>

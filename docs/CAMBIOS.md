@@ -1,5 +1,11 @@
 # Cambios y decisiones importantes
 
+## 2026-12-16 — Hojas por habitación para reservas de grupo
+
+- Al crear un grupo, recepción puede elegir una hoja conjunta o una por habitación o dormitorio. Las hojas separadas tienen tarifas base, consumos, pagos y saldos por cuarto. El número y el titular de la reserva siguen siendo comunes.
+- La migración 028 añade la configuración de la reserva y la relación entre hoja y cuarto. Respaldar la base con Atatau cerrado antes de actualizar recepción.
+- Pasaron las 19 pruebas, TypeScript y la compilación. En Chrome, con una cuenta de recepción, se creó un grupo con dos hojas, se pagó solo el dormitorio y se verificaron los saldos al volver al modal. Cambios incluidos en v1.26.0.
+
 ## 2026-12-15 — No show automático
 
 - Desde el día siguiente a la llegada en Bolivia, Atatau marca las reservas pendientes o confirmadas sin entrada registrada como **No show**. Se libera la estadía completa, incluidas las reservas de grupo, y se conserva su historial financiero.

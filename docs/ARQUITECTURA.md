@@ -27,7 +27,7 @@ En desarrollo: frontend `127.0.0.1:5173` con proxy de `/api` hacia `127.0.0.1:30
 - `reservations`: responsable, PAX, fechas, plataforma, modalidad de hoja, estado y notas.
 - `allocations`: relación reserva/unidades para permitir varias camas en una reserva.
 - `guests`: personas de una reserva; responsable y acompañantes.
-- `folios`: una por grupo o una por persona. Se crean al confirmar la reserva o registrar su primer adelanto. La cuenta conjunta usa el encargado de la reserva cuando se indicó uno. El hospedaje se deriva de la tarifa por noche y del rango de la reserva.
+- `folios`: una conjunta, una por persona o una por habitación en una reserva de grupo. Las hojas del grupo se crean con la reserva. El hospedaje se deriva de las tarifas por noche y del rango de la reserva.
 - `room_rates`: tarifa sugerida por habitación y canal. El canal directo funciona también como tarifa base. Cambiar una sugerencia no cambia las reservas existentes.
 - `folio_services` y `folio_payments`: cargos adicionales y abonos por servicio o fecha de hospedaje. Los abonos anulados conservan su historial y se excluyen de saldos.
 - `notes`: mensajes entre turnos con respuesta opcional a otro mensaje, referencias a habitación o reserva y gasto informativo.
@@ -43,11 +43,13 @@ En desarrollo: frontend `127.0.0.1:5173` con proxy de `/api` hacia `127.0.0.1:30
 
 `saveReservation` abre `BEGIN IMMEDIATE`, valida fechas, plataforma, camas y cruces, y escribe reserva, asignaciones, huéspedes, hojas y auditoría. Un error revierte toda la operación. No hay llamadas asíncronas dentro de esa transacción. SQLite también aplica claves foráneas y restricciones de capacidad básica. La regla de cruces se aplica en la aplicación; no escribir asignaciones con SQL directo desde otros módulos.
 
-El día de checkout queda libre para otra entrada. Una privada no se comparte entre reservas. En dormitorios, los PAX asignados deben coincidir con el número de camas. Una reserva de grupo mantiene el mismo rango y estado para todos sus cuartos, y usa una sola hoja de consumo a nombre del encargado. La migración 013 añade `allocations.pax` para guardar las plazas por unidad. Las reservas anteriores conservan ese campo en `NULL`.
+El día de checkout queda libre para otra entrada. Una privada no se comparte entre reservas. En dormitorios, los PAX asignados deben coincidir con el número de camas. Una reserva de grupo mantiene el mismo rango, estado y titular para todos sus cuartos, tanto con hoja conjunta como con hojas por habitación. La migración 013 añade `allocations.pax` para guardar las plazas por unidad. Las reservas anteriores conservan ese campo en `NULL`.
 
 El alta y la edición de grupos envían `room_assignments` con `room_id`, `pax` y `unit_ids` por cuarto. La API valida el PAX total, el tipo de cuenta y las asignaciones y devuelve la distribución junto con `unit_ids`. El alta puede incluir `advance_payment`. Los abonos posteriores se registran con `POST /api/folios/:id/stay-payments`, usando el saldo esperado para detectar cambios simultáneos. Ambos usan los cobros de estadía existentes y generan un solo movimiento de Caja Chica por pago.
 
 ## Contratos API
+
+La migración 028 agrega `group_folio_by_room` en reservas y `assigned_room_id` y `room_nightly_cents` en hojas. Las reservas existentes conservan sus cuentas. Para crear un grupo con hojas separadas, se envía `group_folio_by_room: 1` y la tarifa de cada cuarto en `room_assignments[].room_nightly_cents`. La suma debe coincidir con `nightly_cents`. La API crea una hoja por cuarto en la transacción de reserva y devuelve su saldo en `room_folios`. Los abonos se aplican por hoja. La tarifa de una noche ajustada se reparte por proporción de las tarifas base, con PAX como referencia para grupos con tarifa base cero.
 
 La migración 027 amplía `reservations.status` con `no_show` y guarda el momento del registro en `no_show_at`. El servidor revisa al arrancar y cada 30 segundos las reservas pendientes o confirmadas que no tienen entrada registrada y cuya llegada es anterior al día local. Una actualización atómica marca la reserva completa. La disponibilidad y desayunos excluyen el estado, mientras que las consultas históricas conservan las asignaciones, hojas y abonos. Antes de aplicar la migración, respalda la base con Atatau cerrado.
 

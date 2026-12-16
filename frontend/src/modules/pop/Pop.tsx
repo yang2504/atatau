@@ -79,7 +79,8 @@ export function Pop({ user, data, onSaved }: { user: User; data: Data; onSaved: 
     const reservation = data.reservations.find((r) => r.id === item.reservation_id);
     const night = item.check_out === day ? addDays(day, -1) : day;
     const units = item.extra_unit_id ? [item.extra_unit_id] : reservation ? occupiedUnits(reservation, night, addDays(night, 1)) : [];
-    const rooms = data.rooms.filter((room) => room.units.some((unit) => units.includes(unit.id))).map((room) => room.name);
+    const rooms = data.rooms.filter((room) => item.assigned_room_id === null
+      ? room.units.some((unit) => units.includes(unit.id)) : room.id === item.assigned_room_id).map((room) => room.name);
     if (String(item.id) === folioId || nameMatches(folioSearch, item.title, item.guest_name, ...rooms, `#${item.reservation_id}`) ||
         (item.guest_id === null && reservation && reservationMatches(folioSearch, reservation)))
       return [{ ...item, location: rooms.join(", ") || item.room_name }];

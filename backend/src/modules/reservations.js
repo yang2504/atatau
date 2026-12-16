@@ -4,7 +4,7 @@ import { MAX_NIGHTLY_CENTS, nightDates, nightRates, paidNights } from "./lodging
 import { localDay } from "../core/charges.js";
 import { canSeeSuperadmin } from "./users.js";
 import { scheduledTurnAt } from "./shifts.js";
-import { ensureReservationFolios, recordStayPayment, setNightlyRates, reservationFolioBalance } from "./folios.js";
+import { createRoomFolios, ensureReservationFolios, recordStayPayment, setNightlyRates, reservationFolioBalances } from "./folios.js";
 import {
   text,
   integer,
@@ -148,7 +148,7 @@ export function listReservations(db, full = 1) {
       checked_out_by_name: !full && check_out_role === "superadmin" ? "Atatau" : r.checked_out_by_name,
       night_rates: rates,
       paid_nights: paidNights(db, r.id, r.nightly_cents, rates),
-      folio_balance_cents: reservationFolioBalance(db, r.id),
+      ...reservationFolioBalances(db, r.id),
       room_assignments: roomAssignments(db, r.id),
       added_guests: addedGuests(db, r.id),
       moves: movesFor(db, r.id),
@@ -185,7 +185,7 @@ function reservationSnapshot(db, reservation, rates) {
     added_guests: addedGuests(db, fields.id),
     moves: movesFor(db, fields.id),
     bed_changes: db.prepare("SELECT slot,day,unit_id FROM reservation_bed_changes WHERE reservation_id=? ORDER BY day,slot").all(fields.id),
-    folios: db.prepare("SELECT id,title FROM folios WHERE reservation_id=? ORDER BY id").all(fields.id),
+    folios: db.prepare("SELECT id,title,assigned_room_id,room_nightly_cents FROM folios WHERE reservation_id=? ORDER BY id").all(fields.id),
     night_rates: rates,
   };
 }
@@ -451,7 +451,13 @@ export function saveReservation(db, body, user, id = null, extension = false, op
       ["shared", "individual"],
       "Tipo de cuenta",
     );
-    if (group && mode !== "shared") fail("La reserva de grupo usa una sola hoja de consumo.");
+    if (group && mode !== "shared") fail("Para un grupo, elige una hoja conjunta o una hoja por habitación.");
+    const splitByRoom = integer(body.group_folio_by_room ?? previous?.group_folio_by_room ?? 0, "Cuenta por habitación", 0, 1);
+    if (splitByRoom && !group) fail("Las hojas por habitación requieren una reserva de grupo.");
+    if (previous && previous.group_folio_by_room !== splitByRoom)
+      fail("La modalidad de las hojas se elige al crear la reserva.", 409);
+    if (splitByRoom && [advance, arrivalPayment, stayPayment].some((payment) => payment != null))
+      fail("Registra cada pago desde la hoja de su habitación.", 409);
     const holderInput = body.folio_holder ?? previous?.folio_holder ?? "";
     const holder = group ? guestName : typeof holderInput === "string" && !holderInput.trim()
       ? ""
@@ -462,6 +468,7 @@ export function saveReservation(db, body, user, id = null, extension = false, op
     if (comments.length > 2000)
       fail("Las observaciones admiten hasta 2000 caracteres.");
     const places = new Map();
+    const roomRates = new Map();
     if (group) {
       if (!Array.isArray(body.room_assignments) || body.room_assignments.length < 2)
         fail("Agrega al menos dos habitaciones o dormitorios a la reserva de grupo.");
@@ -471,10 +478,17 @@ export function saveReservation(db, body, user, id = null, extension = false, op
         if (!Array.isArray(item.unit_ids) || !item.unit_ids.length || item.unit_ids.length > 30 || places.has(roomId))
           fail("Indica las plazas de cada habitación una sola vez.");
         places.set(roomId, { count, unitIds: item.unit_ids });
+        if (splitByRoom && !previous)
+          roomRates.set(roomId, integer(item.room_nightly_cents, "Tarifa por habitación", 0, MAX_NIGHTLY_CENTS));
       }
       if ([...places.values()].reduce((sum, place) => sum + place.count, 0) !== pax)
         fail("El total de personas debe coincidir con la distribución por habitación.");
     }
+    if (roomRates.size && [...roomRates.values()].reduce((sum, amount) => sum + amount, 0) !== nightlyCents)
+      fail("La tarifa total debe coincidir con la suma de las tarifas de los cuartos.");
+    if (previous && splitByRoom && (nightlyCents !== previous.nightly_cents || places.size !== previousRooms.length ||
+        previousRooms.some((room) => places.get(room.room_id)?.count !== room.pax)))
+      fail("Conserva las habitaciones, su PAX y las tarifas base de las hojas ya emitidas.", 409);
     const unitIds = group ? [...places.values()].flatMap((place) => place.unitIds) : body.unit_ids;
     const uniqueUnits = new Set(Array.isArray(unitIds) ? unitIds : []);
     if (
@@ -594,7 +608,7 @@ export function saveReservation(db, body, user, id = null, extension = false, op
       id = Number(
         db
           .prepare(
-            "INSERT INTO reservations(guest_name,pax,check_in,check_out,platform_id,status,folio_mode,comments,created_by,nightly_cents,arrival_time,breakfast,folio_holder) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "INSERT INTO reservations(guest_name,pax,check_in,check_out,platform_id,status,folio_mode,comments,created_by,nightly_cents,arrival_time,breakfast,folio_holder,group_folio_by_room) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
           )
           .run(
             guestName,
@@ -610,6 +624,7 @@ export function saveReservation(db, body, user, id = null, extension = false, op
             arrivalTime,
             breakfast,
             holder,
+            splitByRoom,
           ).lastInsertRowid,
       );
       const names = Array.isArray(body.guest_names) ? body.guest_names : [];
@@ -655,12 +670,12 @@ export function saveReservation(db, body, user, id = null, extension = false, op
           updateGuest.run(name ? text(name, "Nombre del huésped", 100) : `Huésped ${index + 1}`, guest.id);
         });
       }
-      if (mode === "shared")
+      if (mode === "shared" && !splitByRoom)
         db.prepare("UPDATE folios SET title=? WHERE reservation_id=?").run(
           sharedTitle,
           id,
         );
-      else
+      else if (mode === "individual")
         db.prepare("UPDATE folios SET title=? WHERE guest_id=?").run(
           guestName,
           first.id,
@@ -670,7 +685,8 @@ export function saveReservation(db, body, user, id = null, extension = false, op
     const allocate = db.prepare("INSERT INTO allocations(reservation_id,unit_id,pax) VALUES(?,?,?)");
     for (const unit of units)
       allocate.run(id, unit.id, group ? (unit.type === "dorm" ? 1 : places.get(unit.room_id).count) : null);
-    if (group || ["confirmed", "in_house", "checked_out"].includes(status) || advance != null || stayPayment != null)
+    if (roomRates.size) createRoomFolios(db, id, roomRates, user);
+    if (!splitByRoom && (group || ["confirmed", "in_house", "checked_out"].includes(status) || advance != null || stayPayment != null))
       ensureReservationFolios(db, id, mode, sharedTitle, user);
     if (datesChanged && (extension || Object.keys(originalRates).length)) {
       db.prepare("DELETE FROM reservation_night_rates WHERE reservation_id=?").run(id);

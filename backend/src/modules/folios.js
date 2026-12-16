@@ -64,6 +64,8 @@ function recordForeign(db, id, body, amount, turnId, receipt) {
 
 const folioQuery = `SELECT f.*, r.guest_name,r.pax,r.check_in,r.check_out,r.status,
   r.folio_mode,r.nightly_cents,r.arrival_time,p.name AS platform_name,
+  (SELECT SUM(a.pax) FROM allocations a JOIN units u ON u.id=a.unit_id
+    WHERE a.reservation_id=r.id AND u.room_id=f.assigned_room_id) AS room_pax,
   extra.joined_on,extra.unit_id AS extra_unit_id,extra.nightly_cents AS extra_nightly_cents,
   (SELECT COUNT(*) FROM guests g WHERE g.reservation_id=r.id AND g.id<f.guest_id) AS position
   FROM folios f JOIN reservations r ON r.id=f.reservation_id
@@ -83,9 +85,14 @@ function insertPayment(db, user, folioId, row, { day, method }, amount, surcharg
   return Number(result.lastInsertRowid);
 }
 
-export function reservationFolioBalance(db, reservationId) {
-  return db.prepare(`${folioQuery} WHERE f.reservation_id=?`).all(reservationId)
-    .reduce((sum, folio) => sum + entries(db, folio).reduce((due, row) => due + Math.max(0, row.balance_cents), 0), 0);
+export function reservationFolioBalances(db, reservationId) {
+  const balances = db.prepare(`${folioQuery} WHERE f.reservation_id=? ORDER BY f.assigned_room_id`).all(reservationId)
+    .map((folio) => ({ id: folio.id, room_id: folio.assigned_room_id, pax: folio.room_pax, nightly_cents: folio.room_nightly_cents,
+      balance_cents: entries(db, folio).reduce((due, row) => due + Math.max(0, row.balance_cents), 0) }));
+  return {
+    folio_balance_cents: balances.reduce((sum, row) => sum + row.balance_cents, 0),
+    room_folios: balances.filter((row) => row.room_id !== null),
+  };
 }
 
 function paymentSnapshot(db, id, group = false) {
@@ -110,6 +117,29 @@ function findFolio(db, id) {
   return folio;
 }
 
+function lodgingForFolio(db, folio) {
+  const extras = folio.guest_id === null ? db.prepare(`SELECT g.joined_on,g.nightly_cents
+    FROM guests g JOIN units u ON u.id=g.unit_id WHERE g.reservation_id=? AND g.joined_on IS NOT NULL
+      AND (? IS NULL OR u.room_id=?)`).all(folio.reservation_id, folio.assigned_room_id, folio.assigned_room_id) : [];
+  let share = (nightly) => lodgingShare(nightly, folio.pax, folio.guest_id === null ? null : folio.position);
+  if (folio.assigned_room_id !== null) {
+    const rooms = db.prepare(`${folioQuery} WHERE f.reservation_id=? AND f.assigned_room_id IS NOT NULL
+      ORDER BY f.assigned_room_id`).all(folio.reservation_id);
+    const weight = (room) => folio.nightly_cents > 0 ? room.room_nightly_cents : room.room_pax;
+    const start = rooms.filter((room) => room.assigned_room_id < folio.assigned_room_id)
+      .reduce((sum, room) => sum + weight(room), 0);
+    const end = start + weight(folio);
+    const all = folio.nightly_cents || folio.pax;
+    // Subtract adjacent proportional totals so the rooms always add up to the exact group rate.
+    share = (nightly) => Number(BigInt(nightly) * BigInt(end) / BigInt(all) - BigInt(nightly) * BigInt(start) / BigInt(all));
+  }
+  return (day, nightly) => {
+    const added = extras.filter((guest) => guest.joined_on <= day);
+    const total = folio.extra_nightly_cents ?? (share(nightly ?? 0) + added.reduce((sum, guest) => sum + guest.nightly_cents, 0));
+    return { added, total };
+  };
+}
+
 function entries(db, folio, full = 0) {
   const rows = db
     .prepare(
@@ -120,18 +150,11 @@ function entries(db, folio, full = 0) {
     )
     .all(full, folio.id);
   const overrides = nightRates(db, folio.reservation_id);
-  const extras = folio.guest_id === null ? db.prepare(
-    "SELECT joined_on,nightly_cents FROM guests WHERE reservation_id=? AND joined_on IS NOT NULL",
-  ).all(folio.reservation_id) : [];
+  const lodging = lodgingForFolio(db, folio);
   for (const day of nightDates(folio.joined_on ?? folio.check_in, folio.check_out)) {
     const nightlyCents = overrides[day] ?? folio.nightly_cents;
-    const added = extras.filter((guest) => guest.joined_on <= day);
+    const { added, total } = lodging(day, nightlyCents);
     if (nightlyCents === null && !folio.joined_on && !added.length) continue;
-    const total = folio.extra_nightly_cents ?? (lodgingShare(
-      nightlyCents ?? 0,
-      folio.pax,
-      folio.guest_id === null ? null : folio.position,
-    ) + added.reduce((sum, guest) => sum + guest.nightly_cents, 0));
     rows.push({
         service_id: null,
         lodging_day: day,
@@ -174,6 +197,15 @@ function entries(db, folio, full = 0) {
     });
 }
 
+export function createRoomFolios(db, reservationId, rates, user) {
+  const insert = db.prepare(`INSERT INTO folios(reservation_id,assigned_room_id,room_nightly_cents,title)
+    SELECT ?,id,?,name FROM rooms WHERE id=? RETURNING *`);
+  for (const [roomId, nightlyCents] of rates) {
+    const folio = insert.get(reservationId, nightlyCents, roomId);
+    audit(db, user, "create", "folio", folio.id, null, folio);
+  }
+}
+
 export function ensureReservationFolios(db, reservationId, mode, sharedTitle, user) {
   if (mode === "shared") {
     if (db.prepare("SELECT 1 FROM folios WHERE reservation_id=? LIMIT 1").get(reservationId)) return;
@@ -195,13 +227,15 @@ export function setNightlyRates(db, reservation, start, end, rate) {
     ON CONFLICT(reservation_id,day) DO UPDATE SET nightly_cents=excluded.nightly_cents`);
   const extras = db.prepare("SELECT joined_on,nightly_cents FROM guests WHERE reservation_id=? AND joined_on IS NOT NULL")
     .all(reservation.id);
-  const paid = folios.flatMap((folio) => entries(db, folio).filter((row) => row.lodging_day && row.paid_cents > 0)
-    .map((row) => ({ folio, row })));
+  const paid = folios.flatMap((folio) => {
+    if (folio.joined_on) return [];
+    const lodging = lodgingForFolio(db, folio);
+    return entries(db, folio).filter((row) => row.lodging_day && row.paid_cents > 0).map((row) => ({ lodging, row }));
+  });
   for (const day of nightDates(start, end)) {
     const extra = extras.reduce((sum, guest) => sum + (guest.joined_on <= day ? guest.nightly_cents : 0), 0);
     if (rate + extra > MAX_NIGHTLY_CENTS) fail("El total por noche supera el importe permitido.");
-    if (paid.some(({ folio, row }) => row.lodging_day === day && !folio.joined_on &&
-      row.paid_cents > (folio.guest_id === null ? rate + extra : lodgingShare(rate, folio.pax, folio.position))))
+    if (paid.some(({ lodging, row }) => row.lodging_day === day && row.paid_cents > lodging(day, rate).total))
       fail(`La tarifa del ${day} quedaría por debajo de lo abonado. Registra primero el reembolso correspondiente.`, 409);
     update.run(reservation.id, day, rate);
   }
@@ -212,6 +246,8 @@ export function recordStayPayment(db, reservationId, body, user, expectedBalance
   const requestedAmount = integer(body.amount_cents, "Importe", 1, MAX_STAY_CENTS);
   const folios = db.prepare(`${folioQuery} WHERE f.reservation_id=? ORDER BY f.id`).all(reservationId)
     .filter((folio) => folioIds === null || folioIds.includes(folio.id));
+  if (folios.length > 1 && folios.some((folio) => folio.assigned_room_id !== null))
+    fail("Selecciona la hoja de la habitación para registrar su pago.", 409);
   const nights = folios.flatMap((folio) => entries(db, folio)
     .filter((row) => row.lodging_day && row.balance_cents > 0)
     .map((row) => ({ folioId: folio.id, row })));
@@ -348,10 +384,10 @@ export function folioModule(db) {
             JOIN folios sibling ON sibling.id=p.folio_id WHERE sibling.reservation_id=listed.reservation_id
         ) movement) AS paid_months
       FROM (${folioQuery}) listed
-      LEFT JOIN rooms room ON room.id=(
+      LEFT JOIN rooms room ON room.id=COALESCE(listed.assigned_room_id,(
         SELECT u.room_id FROM units u WHERE u.id=COALESCE(listed.extra_unit_id,
           (SELECT a.unit_id FROM allocations a WHERE a.reservation_id=listed.reservation_id LIMIT 1))
-      )
+      ))
       WHERE listed.status<>'pending' OR EXISTS (
         SELECT 1 FROM allocations a WHERE a.reservation_id=listed.reservation_id AND a.pax IS NOT NULL
       ) OR EXISTS (
@@ -389,7 +425,7 @@ export function folioModule(db) {
   router.post("/:id/stay-payments", (req, res) => {
     const id = transaction(db, () => {
       const folio = findFolio(db, integer(Number(req.params.id), "Hoja"));
-      const scope = choice(req.body.scope ?? "reservation", ["folio", "reservation"], "Alcance del cobro");
+      const scope = choice(req.body.scope ?? (folio.assigned_room_id === null ? "reservation" : "folio"), ["folio", "reservation"], "Alcance del cobro");
       if (folio.status === "cancelled" || (scope === "reservation" && !db.prepare(
         "SELECT 1 FROM allocations WHERE reservation_id=? AND pax IS NOT NULL LIMIT 1",
       ).get(folio.reservation_id))) fail("Elige una hoja vigente para cobrar el hospedaje.", 409);

@@ -27,7 +27,7 @@ export function ReservationForm({
   draft?: Draft;
   onClose: () => void;
   onSaved: () => Promise<void>;
-  onOpenFolio?: (reservation: Reservation) => void;
+  onOpenFolio?: (reservation: Reservation, roomId?: number) => void;
   onMove?: (reservation: Reservation) => void;
 }) {
   const r = reservation;
@@ -63,6 +63,9 @@ export function ReservationForm({
   const [addingGuest, setAddingGuest] = useState(false);
   const [group, setGroup] = useState(!!r?.room_assignments.length);
   const [assignments, setAssignments] = useState<RoomAssignment[]>(r?.room_assignments ?? []);
+  const [byRoom, setByRoom] = useState(!!r?.group_folio_by_room);
+  const [roomRates, setRoomRates] = useState<Record<number, string>>({});
+  const splitGroup = group && byRoom;
   const initialUnit = (editingBeds ? currentSpans.find((span) => !span.guest_id)?.unit_id : undefined) ?? r?.unit_ids[0] ?? draft?.unit_id;
   const initialRoom =
     data.rooms.find((room) => room.units.some((u) => u.id === initialUnit)) ??
@@ -110,18 +113,32 @@ export function ReservationForm({
   });
   const groupSuggested = groupRates.length && groupRates.every(Boolean)
     ? groupRates.reduce((sum, rate) => sum + (rate?.nightly_cents ?? 0), 0) : null;
+  const billingReservation = splitGroup && r ? data.reservations.find((reservation) => reservation.id === r.id) ?? r : r;
+  const savedRoomFolios = billingReservation?.room_folios;
+  const groupRoomAccounts = assignments.map((item, index) => {
+    const folio = savedRoomFolios?.find((folio) => folio.room_id === item.room_id);
+    const suggestedRate = groupRates[index]?.nightly_cents;
+    const input = folio ? (folio.nightly_cents / 100).toFixed(2)
+      : roomRates[item.room_id] ?? (suggestedRate === undefined ? "" : (suggestedRate / 100).toFixed(2));
+    const amount = /^\d{1,7}([.,]\d{1,2})?$/.test(input) ? cents(input) : null;
+    return { ...item, folio, input, amount, name: data.rooms.find((room) => room.id === item.room_id)?.name ?? "Habitación" };
+  });
+  const roomRatesReady = groupRoomAccounts.every(({ amount }) => amount !== null && amount <= 100_000_000);
+  const roomRateTotal = groupRoomAccounts.reduce((sum, room) => sum + (room.amount ?? 0), 0);
   const rate = group
-    ? groupRateOverride ?? (groupSuggested !== null ? (groupSuggested / 100).toFixed(2) : "")
+    ? splitGroup ? roomRatesReady ? (roomRateTotal / 100).toFixed(2) : ""
+      : groupRateOverride ?? (groupSuggested !== null ? (groupSuggested / 100).toFixed(2) : "")
     : rateOverride ?? (!r && suggested ? (suggested.nightly_cents / 100).toFixed(2) : "");
   const nights = end ? daysBetween(start, end) : 0;
   const canArrive = r?.status === "confirmed" || r?.status === "pending";
   const directToday = !r && platformId === 1 && start === today();
   const registerNow = directToday && status === "confirmed";
   const priced = /^\d{1,7}([.,]\d{1,2})?$/.test(rate) && (!group || cents(rate) <= 100_000_000);
-  const total = lodgingTotal(r, start, end, priced ? cents(rate) : 0);
-  const adjustedLodgingTotal = total + (r?.lodging_adjustment_cents ?? 0);
-  const lodgingDue = Math.max(0, adjustedLodgingTotal - (r?.lodging_paid_cents ?? 0));
-  const collect = collectOnArrival && lodgingDue > 0;
+  const total = lodgingTotal(billingReservation, start, end, priced ? cents(rate) : 0);
+  const adjustedLodgingTotal = total + (billingReservation?.lodging_adjustment_cents ?? 0);
+  const lodgingPaid = billingReservation?.lodging_paid_cents ?? 0;
+  const lodgingDue = Math.max(0, adjustedLodgingTotal - lodgingPaid);
+  const collect = !splitGroup && collectOnArrival && lodgingDue > 0;
   const advanceBase = /^\d{1,9}([.,]\d{1,2})?$/.test(advanceAmount) ? cents(advanceAmount) : 0;
   const historical = r?.status === "cancelled" || (r?.status === "checked_out" && r.check_out <= today());
   const groupGuestLabels = [...assignments].sort((a, b) => a.room_id - b.room_id).flatMap((item) =>
@@ -137,11 +154,12 @@ export function ReservationForm({
   );
   const groupReady = assignments.length >= 2 && (!r || groupPax === r.pax) && assignments.every((item) => {
     const room = data.rooms.find((room) => room.id === item.room_id);
+    if (r && splitGroup && r.room_assignments.find((saved) => saved.room_id === item.room_id)?.pax !== item.pax) return false;
     return editingBeds || historical || (room?.active && Number.isInteger(item.pax) && item.pax >= 1 && item.pax <= room.capacity &&
       (room.type === "private" ? item.unit_ids.length === 1 : item.unit_ids.length === item.pax) &&
       item.unit_ids.every((id) => !conflicting.has(id) && room.units.some((unit) => unit.id === id && unit.active)));
   });
-  const groupAdvanceInvalid = group && !r && !registerNow && !collect && advanceAmount.trim() !== "" &&
+  const groupAdvanceInvalid = group && !splitGroup && !r && !registerNow && !collect && advanceAmount.trim() !== "" &&
     (advanceBase === 0 || advanceBase > lodgingDue);
 
   function chooseGroup() {
@@ -231,9 +249,11 @@ export function ReservationForm({
             (status === "confirmed" && r && ["in_house", "checked_out", "cancelled"].includes(r.status) ? r.status : status),
           breakfast,
           folio_mode: group ? "shared" : mode,
+          group_folio_by_room: Number(splitGroup),
           folio_holder: !group && mode === "shared" ? form.get("folio_holder") : undefined,
           unit_ids: group ? undefined : units,
-          room_assignments: group ? assignments : undefined,
+          room_assignments: group ? splitGroup && !r ? groupRoomAccounts.map(({ room_id, pax, unit_ids, amount }) =>
+            ({ room_id, pax, unit_ids, room_nightly_cents: amount })) : assignments : undefined,
           bed_change: bedChanges.length ? { day: bedDay, changes: bedChanges } : undefined,
           comments: form.get("comments"),
           check_in_payment: (registerNow || operation === "in_house") && collect
@@ -242,7 +262,7 @@ export function ReservationForm({
           stay_payment: collect && !(registerNow || operation === "in_house") && operation !== "advance" && operation !== "cancelled"
             ? { ...foreignFields(form, arrivalMethod), method: arrivalMethod, amount_cents: lodgingDue }
             : undefined,
-          advance_payment: operation === "advance" || (group && !r && !registerNow && !collect && advanceBase > 0)
+          advance_payment: operation === "advance" || (group && !splitGroup && !r && !registerNow && !collect && advanceBase > 0)
             ? { ...foreignFields(form, advanceMethod, "advance"), method: advanceMethod, amount_cents: advanceBase, expected_balance_cents: lodgingDue }
             : undefined,
         },
@@ -292,7 +312,7 @@ export function ReservationForm({
           <button type="button" aria-pressed={group} className={group ? "active" : ""} onClick={chooseGroup}>Reserva de grupo</button>
         </div>}
         <label>
-          {group ? "Encargado de la reserva y de la cuenta" : "Huésped / responsable"}
+          {group ? splitGroup ? "Titular de la reserva grupal" : "Encargado de la reserva y de la cuenta" : "Huésped / responsable"}
           <input
             autoFocus
             name="guest_name"
@@ -319,7 +339,7 @@ export function ReservationForm({
           {editingBeds ? assignments.filter((item) => data.rooms.some((room) => room.id === item.room_id && room.type === "private"))
             .map((item) => <p key={item.room_id}>{data.rooms.find((room) => room.id === item.room_id)?.name} · {item.pax} personas</p>) :
             <GroupRooms rooms={data.rooms} assignments={assignments} occupied={conflicting}
-              datesReady={nights > 0} historical={historical} onChange={setAssignments} />}
+              datesReady={nights > 0} historical={historical} fixedRooms={!!r && splitGroup} onChange={setAssignments} />}
           {r && groupPax !== r.pax && <p className="error">Distribuye las {r.pax} personas de la reserva entre los cuartos.</p>}
           {groupGuestLabels.length > 0 && <details>
             <summary>Agregar nombres de huéspedes (opcional)</summary>
@@ -503,13 +523,43 @@ export function ReservationForm({
               return <li key={guest.id}>{guest.name} · desde {shortDate(guest.joined_on)} · {room?.name}{bed && ` · ${bed}`}</li>;
             })}</ul>
           </div>}
-          {onOpenFolio && <div className="row-actions">
+          {onOpenFolio && !splitGroup && <div className="row-actions">
             <button type="button" className="button secondary compact" disabled={busy}
               onClick={() => onOpenFolio(r)}><Icon name="receipt" size={15} /> {group ? "Abrir hoja del grupo" : "Ver hojas de consumo"}</button>
           </div>}
         </>}
+        {group && <label>Hojas de consumo del grupo
+          <select value={byRoom ? "room" : "shared"} disabled={!!r} onChange={(event) => setByRoom(event.target.value === "room")}>
+            <option value="shared">Una hoja conjunta</option>
+            <option value="room">Una hoja por habitación o dormitorio</option>
+          </select>
+        </label>}
+        {splitGroup && groupRoomAccounts.length > 0 && <section className="group-rooms" aria-label="Hojas por habitación">
+          <h3>Hojas por habitación</h3>
+          <div className="form-grid">
+            {groupRoomAccounts.map(({ room_id, name, pax, input, amount, folio }) => <fieldset className="group-room form-stack" key={room_id}>
+              <legend>{name}</legend>
+              <p>{pax} PAX</p>
+              {folio && r ? <>
+                <p>Tarifa base por noche · {money(folio.nightly_cents)}</p>
+                <strong>{folio.balance_cents ? `Saldo pendiente · ${money(folio.balance_cents)}` : "Sin saldo pendiente"}</strong>
+                {onOpenFolio && <button type="button" className="button secondary compact"
+                  onClick={() => onOpenFolio(r, room_id)} aria-label={`Abrir hoja de ${name}`}>
+                  <Icon name="receipt" size={16} /> Abrir hoja
+                </button>}
+              </> : <>
+                <label>Tarifa por noche en {name} (Bs)
+                  <input inputMode="decimal" pattern="[0-9]{1,7}([.,][0-9]{1,2})?" value={input} required
+                    onChange={(event) => setRoomRates({ ...roomRates, [room_id]: event.target.value })} />
+                </label>
+                {amount !== null && nights > 0 && <p>Hospedaje · {money(amount * nights)}</p>}
+              </>}
+            </fieldset>)}
+          </div>
+          {!r && <p>Cada habitación tendrá su propio saldo. Los pagos se registran al abrir su hoja.</p>}
+        </section>}
         <div className="form-grid">
-          <label>
+          {!splitGroup && <label>
             {group ? "Tarifa total del grupo por noche" :
               `Tarifa ${r && Object.keys(r.night_rates).length > 0 ? "original " : ""}por noche para ${pax} ${pax === 1 ? "persona" : "personas"}`}{" "}
             (Bs)
@@ -521,7 +571,7 @@ export function ReservationForm({
               required={r?.nightly_cents !== null}
               placeholder="Ej. 150.00"
             />
-          </label>
+          </label>}
           <label>
             Hora de llegada (opcional)
             <input
@@ -532,7 +582,7 @@ export function ReservationForm({
           </label>
         </div>
         {group && rate && !priced && <p className="error">Ingresa una tarifa válida de hasta Bs 1.000.000 por noche.</p>}
-        <UsdConversion onApply={group ? setGroupRateOverride : setRateOverride} />
+        {!splitGroup && <UsdConversion onApply={group ? setGroupRateOverride : setRateOverride} />}
         {!group && (priced || total > 0) && nights > 0 && (
           <p className="form-note">
             Hospedaje total · {nights} {nights === 1 ? "noche" : "noches"} ·{" "}
@@ -548,7 +598,7 @@ export function ReservationForm({
             Usar tarifa sugerida · {money(suggested.nightly_cents)}
           </button>
         )}
-        {group && !r && groupSuggested !== null && groupRateOverride !== null &&
+        {group && !splitGroup && !r && groupSuggested !== null && groupRateOverride !== null &&
           <button type="button" className="text-button" onClick={() => setGroupRateOverride(null)}>
             Usar tarifas sugeridas · {money(groupSuggested)} por noche
           </button>}
@@ -583,7 +633,7 @@ export function ReservationForm({
           />
         </label>
         </fieldset>
-        {r?.status !== "cancelled" && lodgingDue > 0 && (
+        {!splitGroup && r?.status !== "cancelled" && lodgingDue > 0 && (
           <fieldset className="form-stack">
             <legend>Pago de hospedaje (opcional)</legend>
             <label className="bed-option">
@@ -606,7 +656,7 @@ export function ReservationForm({
             </>}
           </fieldset>
         )}
-        {group && !r && !registerNow && !collect && <fieldset className="form-stack group-advance">
+        {group && !splitGroup && !r && !registerNow && !collect && <fieldset className="form-stack group-advance">
           <legend>Adelanto de reserva (opcional)</legend>
           <div className="form-grid">
             <label>Importe del adelanto (Bs)
@@ -624,16 +674,16 @@ export function ReservationForm({
         </fieldset>}
         {group && <section className="group-booking-summary" aria-label="Resumen de la reserva">
           <div>
-            <h3>Una hoja de consumo</h3>
+            <h3>{splitGroup ? "Una hoja por habitación" : "Una hoja de consumo"}</h3>
             <p aria-live="polite">{assignments.length} {assignments.length === 1 ? "cuarto" : "cuartos"} · {groupPax} {groupPax === 1 ? "persona" : "personas"} · {nights || "—"} {nights === 1 ? "noche" : "noches"}</p>
           </div>
           {priced && nights > 0 && <dl>
             <div><dt>Hospedaje total</dt><dd>{money(adjustedLodgingTotal)}</dd></div>
-            {!!(r?.lodging_paid_cents || (!r && (collect ? lodgingDue : advanceBase))) && <div>
+            {!!(lodgingPaid || (!r && !splitGroup && (collect ? lodgingDue : advanceBase))) && <div>
               <dt>{r ? "Abonado" : collect ? "Pago de estadía" : `Adelanto · ${advanceMethod}`}</dt>
-              <dd>{money(r?.lodging_paid_cents ?? (collect ? lodgingDue : advanceBase))}</dd>
+              <dd>{money(r ? lodgingPaid : collect ? lodgingDue : advanceBase)}</dd>
             </div>}
-            <div><dt>Saldo de hospedaje</dt><dd>{money(Math.max(0, lodgingDue - (r ? 0 : collect ? lodgingDue : advanceBase)))}</dd></div>
+            <div><dt>Saldo de hospedaje</dt><dd>{money(Math.max(0, lodgingDue - (r || splitGroup ? 0 : collect ? lodgingDue : advanceBase)))}</dd></div>
           </dl>}
         </section>}
         <div className="modal-actions">

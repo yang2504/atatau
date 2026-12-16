@@ -47,7 +47,8 @@ const ledger = (where) => `${ledgerRows}
 SELECT ledger.source,ledger.id,ledger.day,ledger.kind,ledger.detail,ledger.base_cents,
   ledger.surcharge_cents,ledger.method,ledger.voided,ledger.cash_box,
   reservation.id AS reservation_id,
-  (${places}) AS accommodation,
+  (${places.replace("WHERE oc.reservation_id=reservation.id",
+    "WHERE oc.reservation_id=reservation.id AND (charged_folio.assigned_room_id IS NULL OR rm.id=charged_folio.assigned_room_id)")}) AS accommodation,
   d.foreign_cents,d.scaled_rate,d.converted_cents,d.agreed_cents,d.change_cents,d.change_box,
   ledger.base_cents AS cash_cents,
   CASE WHEN ledger.method='Efectivo' THEN ledger.base_cents ELSE 0 END AS physical_cents,
@@ -58,11 +59,11 @@ SELECT ledger.source,ledger.id,ledger.day,ledger.kind,ledger.detail,ledger.base_
 FROM ledger LEFT JOIN foreign_receipts d ON ledger.source IN ('folio','stay','change') AND d.payment_id=ledger.id
 JOIN users u ON u.id=ledger.user_id
 LEFT JOIN cash_turns t ON t.id=ledger.turn_id
-LEFT JOIN reservations reservation ON reservation.id=(
-  SELECT f.reservation_id FROM folios f JOIN folio_payments p ON p.folio_id=f.id
-  WHERE p.id=CASE WHEN ledger.source IN ('folio','stay','change') THEN ledger.id
-    WHEN ledger.source='refund' THEN (SELECT payment_id FROM folio_refunds WHERE id=ledger.id) END
-)
+LEFT JOIN folio_payments charged_payment ON charged_payment.id=CASE
+  WHEN ledger.source IN ('folio','stay','change') THEN ledger.id
+  WHEN ledger.source='refund' THEN (SELECT payment_id FROM folio_refunds WHERE id=ledger.id) END
+LEFT JOIN folios charged_folio ON charged_folio.id=charged_payment.folio_id
+LEFT JOIN reservations reservation ON reservation.id=charged_folio.reservation_id
 WHERE ledger.cash_box=? AND ledger.method<>'A/C CAMILO' AND ${where}
 ORDER BY ledger.day DESC,recorded_at DESC,ledger.source,ledger.id DESC`;
 

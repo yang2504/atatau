@@ -56,6 +56,7 @@ export function FolioSheet({
     (r) => r.id === folio.reservation_id,
   );
   const locations = data.rooms.flatMap((room) => {
+    if (folio.assigned_room_id !== null && room.id !== folio.assigned_room_id) return [];
     const units = room.units.filter((unit) => reservation?.occupancy.some((span) => span.unit_id === unit.id &&
       (!folio.extra_unit_id || span.guest_id === folio.guest_id)));
     if (!units.length) return [];
@@ -64,6 +65,8 @@ export function FolioSheet({
       : pax ? `${pax} PAX` : units[0].label;
     return [`${room.name} · ${detail}`];
   });
+  const addedPax = folio.guest_id === null ? reservation?.added_guests.filter((guest) => folio.assigned_room_id === null ||
+    data.rooms.some((room) => room.id === folio.assigned_room_id && room.units.some((unit) => unit.id === guest.unit_id))).length ?? 0 : 0;
   const total = (key: "paid_cents" | "balance_cents" | "total_cents") =>
     (entries ?? []).reduce((sum, row) => sum + row[key], 0);
   async function save(endpoint: string, body: () => unknown, done: () => void, method = "POST", feedback = "Cambios guardados.") {
@@ -197,9 +200,10 @@ export function FolioSheet({
         <div className="folio-identity">
           <span className={`tag ${folio.status}`}>{statusNames[folio.status]}</span>
           <h3>{folio.title}</h3>
-          <p>Reserva #{folio.reservation_id} · {folio.platform_name} · {folio.folio_mode === "shared" ? "Cuenta conjunta" : "Cuenta individual"}</p>
+          <p>Reserva #{folio.reservation_id} · {folio.platform_name} · {folio.assigned_room_id !== null ? "Cuenta por habitación" : folio.folio_mode === "shared" ? "Cuenta conjunta" : "Cuenta individual"}</p>
+          {folio.assigned_room_id !== null && <p>Titular de la reserva · {folio.guest_name}</p>}
           <p>{locations.join(" / ") || folio.room_name || "Habitación sin asignar"}</p>
-          <p>{shortDate(arrival, true)} → {shortDate(folio.check_out, true)} · {nights} {nights === 1 ? "noche" : "noches"} · {folio.joined_on ? 1 : folio.pax + (folio.guest_id === null ? reservation?.added_guests.length ?? 0 : 0)} PAX</p>
+          <p>{shortDate(arrival, true)} → {shortDate(folio.check_out, true)} · {nights} {nights === 1 ? "noche" : "noches"} · {folio.joined_on ? 1 : (folio.room_pax ?? folio.pax) + addedPax} PAX</p>
           {folio.arrival_time && <p>Llegada prevista · {folio.arrival_time}</p>}
         </div>
         {entries && <dl className="folio-summary" aria-label="Resumen de la cuenta">
@@ -266,7 +270,7 @@ export function FolioSheet({
                 }}><Icon name="cash" size={16} /> Pagar estadía completa</button>}
               {!cancelled && reservation && !folio.joined_on && <button type="button" className="button secondary compact"
                 disabled={busy} aria-expanded={showRate} onClick={() => { const open = !showRate; closePayment(); setShowRate(open); }}>
-                Ajustar tarifa de hospedaje
+                {folio.assigned_room_id !== null ? "Ajustar tarifa del grupo" : "Ajustar tarifa de hospedaje"}
               </button>}
               {hasHistory && <button type="button" className="button secondary compact"
                 onClick={() => historyHeading.current?.focus()}>Cobros y reembolsos</button>}
@@ -297,7 +301,9 @@ export function FolioSheet({
             }), closePayment, "PATCH");
           }}>
             <h3>Ajustar tarifa de hospedaje</h3>
-            <p>El último día del rango queda fuera del ajuste. Los abonos se conservan. En cuentas individuales, la tarifa total se reparte entre las hojas originales.</p>
+            <p>Los abonos se conservan y el ajuste termina antes del último día del rango.
+              {folio.assigned_room_id !== null ? " La tarifa se reparte entre todas las hojas del grupo según sus tarifas base."
+                : " En cuentas individuales, la tarifa total se reparte entre las hojas originales."}</p>
             <div className="form-grid">
               <label>Desde la noche del<input type="date" name="start" min={folio.check_in} max={addDays(folio.check_out, -1)}
                 defaultValue={reservation.moves.at(-1)?.day ?? folio.check_in} required /></label>
@@ -345,7 +351,7 @@ export function FolioSheet({
               <p className="folio-operation-summary">
                 <strong>{editing ? `Abono registrado · ${money(editing.payment.amount_cents)}` : `Saldo pendiente · ${money(payment?.balance_cents ?? stayBalance)}`}</strong>
                 <span>{editing ? `${editing.payment.method} · ${shortDate(editing.payment.day, true)}`
-                  : payment ? `${payment.service} · ${shortDate(payment.day, true)}` : `${nights} ${nights === 1 ? "noche" : "noches"} · ${folio.folio_mode === "individual" ? "Hospedaje de esta cuenta individual" : "Hospedaje de la cuenta conjunta"}`}</span>
+                  : payment ? `${payment.service} · ${shortDate(payment.day, true)}` : `${nights} ${nights === 1 ? "noche" : "noches"} · ${folio.assigned_room_id !== null ? "Hospedaje de esta habitación" : folio.folio_mode === "individual" ? "Hospedaje de esta cuenta individual" : "Hospedaje de la cuenta conjunta"}`}</span>
               </p>
               {payFullStay && <p>Incluye el saldo de todas las noches de esta hoja y descuenta los abonos anteriores. Los servicios y consumos se pagan por separado.</p>}
               {editing?.group && <p>La corrección se aplica a todas las hojas vinculadas al cobro.</p>}
