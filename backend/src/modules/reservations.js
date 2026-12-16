@@ -1,4 +1,5 @@
 import { Router } from "express";
+import { createHash } from "node:crypto";
 import { transaction } from "../core/database.js";
 import { MAX_NIGHTLY_CENTS, nightDates, nightRates, paidNights } from "./lodging.js";
 import { localDay } from "../core/charges.js";
@@ -455,7 +456,7 @@ export function saveReservation(db, body, user, id = null, extension = false, op
     const splitByRoom = integer(body.group_folio_by_room ?? previous?.group_folio_by_room ?? 0, "Cuenta por habitación", 0, 1);
     if (splitByRoom && !group) fail("Las hojas por habitación requieren una reserva de grupo.");
     if (previous && previous.group_folio_by_room !== splitByRoom)
-      fail("La modalidad de las hojas se elige al crear la reserva.", 409);
+      fail("Usa Separar hojas por habitación para revisar y guardar la distribución.", 409);
     if (splitByRoom && [advance, arrivalPayment, stayPayment].some((payment) => payment != null))
       fail("Registra cada pago desde la hoja de su habitación.", 409);
     const holderInput = body.folio_holder ?? previous?.folio_holder ?? "";
@@ -722,6 +723,76 @@ export function saveReservation(db, body, user, id = null, extension = false, op
     return { id };
   });
 }
+function roomSplitPlan(db, id) {
+  const reservation = db.prepare("SELECT * FROM reservations WHERE id=?").get(id);
+  if (!reservation) fail("Reserva inexistente.", 404);
+  const rooms = roomAssignments(db, id);
+  if (rooms.length < 2 || reservation.folio_mode !== "shared" || reservation.group_folio_by_room ||
+      ["cancelled", "no_show"].includes(reservation.status))
+    fail("La reserva debe ser de grupo y tener una hoja conjunta vigente.", 409);
+  const folio = db.prepare("SELECT * FROM folios WHERE reservation_id=? AND guest_id IS NULL AND assigned_room_id IS NULL").get(id);
+  if (!folio) fail("No se encontró la hoja conjunta de la reserva.", 409);
+  const paidNight = db.prepare(`SELECT 1 FROM folio_payments WHERE folio_id=? AND lodging_day IS NOT NULL
+    AND voided=0 LIMIT 1`).get(folio.id);
+  if (paidNight)
+    fail("La hoja ya tiene abonos de hospedaje registrados. La separación requiere conciliar esos abonos. La reserva y sus pagos se conservan.", 409);
+  const services = db.prepare(`SELECT s.id,s.day,s.service,s.detail,s.total_cents,
+    COALESCE((SELECT SUM(p.retained_cents) FROM folio_payment_balances p WHERE p.service_id=s.id AND p.voided=0),0) AS paid_cents
+    FROM folio_services s WHERE s.folio_id=? AND s.voided=0 ORDER BY s.day,s.id`).all(folio.id);
+  const nightly = reservation.nightly_cents ?? 0;
+  const rates = nightRates(db, id);
+  let pax = 0;
+  const suggested = rooms.map((room) => {
+    const previous = Math.floor(nightly * pax / reservation.pax);
+    pax += room.pax;
+    return { ...room, nightly_cents: Math.floor(nightly * pax / reservation.pax) - previous };
+  });
+  const version = createHash("sha256").update(JSON.stringify([reservation, folio, rooms, rates, services, addedGuests(db, id)]))
+    .digest("hex");
+  return { reservation, folio, rates, version, rooms: suggested, services };
+}
+
+function splitGroupFolios(db, id, body, user) {
+  return transaction(db, () => {
+    const plan = roomSplitPlan(db, id);
+    if (body.version !== plan.version) fail("La reserva o su hoja cambió. Vuelve a abrir la separación y revisa los datos.", 409);
+    if (!Array.isArray(body.rooms) || body.rooms.length !== plan.rooms.length ||
+        !Array.isArray(body.services) || body.services.length !== plan.services.length)
+      fail("Indica la tarifa de cada cuarto y la habitación de cada consumo.");
+    const rates = new Map(body.rooms.map((room) =>
+      [integer(room?.room_id, "Habitación"), integer(room?.nightly_cents, "Tarifa por habitación", 0, MAX_NIGHTLY_CENTS)]));
+    if (!plan.rooms.every((room) => rates.has(room.room_id)) ||
+        [...rates.values()].reduce((total, rate) => total + rate, 0) !== (plan.reservation.nightly_cents ?? 0))
+      fail("La suma de tarifas por habitación debe coincidir con la tarifa original.");
+    const services = new Map(body.services.map((service) =>
+      [integer(service?.id, "Consumo"), integer(service?.room_id, "Habitación del consumo")]));
+    if (!plan.services.every((service) => rates.has(services.get(service.id))))
+      fail("Asigna cada consumo registrado a una habitación del grupo.");
+
+    const before = reservationSnapshot(db, plan.reservation, plan.rates);
+    const firstRoom = plan.rooms[0].room_id;
+    const original = db.prepare(`UPDATE folios SET assigned_room_id=?,room_nightly_cents=?,title=(SELECT name FROM rooms WHERE id=?)
+      WHERE id=? RETURNING *`).get(firstRoom, rates.get(firstRoom), firstRoom, plan.folio.id);
+    audit(db, user, "assign_room", "folio", original.id, plan.folio, original);
+    rates.delete(firstRoom);
+    createRoomFolios(db, id, rates, user);
+    const folioIds = new Map(db.prepare("SELECT assigned_room_id,id FROM folios WHERE reservation_id=?").all(id)
+      .map((folio) => [folio.assigned_room_id, folio.id]));
+    const updateService = db.prepare("UPDATE folio_services SET folio_id=? WHERE id=?");
+    const updatePayments = db.prepare("UPDATE folio_payments SET folio_id=? WHERE service_id=?");
+    for (const [serviceId, roomId] of services) {
+      const folioId = folioIds.get(roomId);
+      if (folioId === original.id) continue;
+      updateService.run(folioId, serviceId);
+      updatePayments.run(folioId, serviceId);
+      audit(db, user, "assign_room", "folio_service", serviceId, { folio_id: original.id }, { folio_id: folioId });
+    }
+    const reservation = db.prepare("UPDATE reservations SET group_folio_by_room=1 WHERE id=? RETURNING *").get(id);
+    audit(db, user, "split_room_folios", "reservation", id, before, reservationSnapshot(db, reservation, plan.rates));
+    return { id };
+  });
+}
+
 export function reservationModule(db) {
   const router = Router();
   router.get("/", (req, res) => res.json(listReservations(db, canSeeSuperadmin(req.user))));
@@ -758,6 +829,13 @@ export function reservationModule(db) {
   });
   router.post("/", (req, res) =>
     res.status(201).json(saveReservation(db, req.body, req.user)),
+  );
+  router.get("/:id/room-folios/split", (req, res) => {
+    const { version, rooms, services, reservation } = roomSplitPlan(db, integer(Number(req.params.id), "Reserva"));
+    res.json({ version, rooms, services, nightly_cents: reservation.nightly_cents ?? 0 });
+  });
+  router.post("/:id/room-folios/split", (req, res) =>
+    res.json(splitGroupFolios(db, integer(Number(req.params.id), "Reserva"), req.body, req.user)),
   );
   router.post("/:id/extend", (req, res) =>
     res.json(saveReservation(db, req.body, req.user, integer(Number(req.params.id), "Reserva"), true)),

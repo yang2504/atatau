@@ -1,6 +1,6 @@
 # Hostel Atatau
 
-Versión **v1.26.0** · 16 de diciembre de 2026. El ZIP de Windows incluye `VERSION.txt` para identificar la versión instalada.
+Versión **v1.26.1** · 16 de diciembre de 2026. El ZIP de Windows incluye `VERSION.txt` para identificar la versión instalada.
 
 Sistema web local para recepción. **Primera base funcional**, con React + TypeScript + Vite en `frontend/` y Node.js + Express + SQLite en `backend/`. Los datos se guardan en un archivo local; no se usa ningún servicio externo para operar.
 
@@ -110,6 +110,8 @@ La estadía usa `[entrada, salida)`: entrada el 1 y salida el 5 equivale a cuatr
 Para reservar varios cuartos, abre **Nueva reserva → Reserva de grupo**. Escribe el nombre de la persona encargada y elige las fechas comunes. En **Agregar habitación o dormitorio**, selecciona cada cuarto disponible. Indica cuántas personas van en cada privada y elige las camas en cada dormitorio. Los nombres de los huéspedes son opcionales.
 
 En **Hojas de consumo del grupo**, elige **Una hoja conjunta** o **Una hoja por habitación o dormitorio** al crear la reserva. Con una hoja conjunta, puedes fijar una tarifa total por noche y registrar un adelanto al guardar. Con hojas por habitación, indica el importe por noche para cada cuarto. Después de guardar, abre la reserva para ver su PAX, tarifa y saldo por habitación. Usa **Abrir hoja** junto al cuarto para registrar sus servicios y pagos, incluidos adelantos. Todos los cuartos conservan el número y el titular de la reserva grupal.
+
+Para un grupo ya registrado, abre **Reservas**, pulsa **Editar** y elige **Separar hojas por habitación**. Reparte la tarifa nocturna original y elige un cuarto para cada consumo existente. Los abonos y devoluciones de consumo se conservan. Los abonos de hospedaje registrados requieren conciliación antes de separar la cuenta.
 
 Al ampliar la estadía o ajustar la tarifa de un grupo con hojas por habitación, el importe total de las noches afectadas se reparte en proporción a las tarifas base. Si todas son cero, se reparte según PAX. El sistema conserva cada abono y valida el saldo de su propia hoja. La modalidad se decide al crear la reserva. Antes de instalar una versión con la migración 028, respalda los datos con Atatau cerrado.
 

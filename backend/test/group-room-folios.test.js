@@ -4,7 +4,7 @@ import { createApp } from "../src/app.js";
 import { openDatabase } from "../src/core/database.js";
 import { localDay } from "../src/core/charges.js";
 
-test("las habitaciones de un grupo tienen hospedaje, servicios y pagos independientes", async () => {
+async function withReception(run) {
   const db = openDatabase(":memory:");
   const server = createApp(db).listen(0, "127.0.0.1");
   await new Promise((resolve) => server.once("listening", resolve));
@@ -21,8 +21,11 @@ test("las habitaciones de un grupo tienen hospedaje, servicios y pagos independi
   }
   try {
     await request("/auth/setup", { name: "Prueba", username: "qa", password: "clave-ficticia-qa" });
+    await request("/users", { name: "Recepción", username: "recepcion", password: "clave-ficticia-qa", role: "receptionist" });
     await request("/rooms", { name: "Privada", type: "private", capacity: 3 });
     await request("/rooms", { name: "Dormitorio", type: "dorm", capacity: 3 });
+    await request("/auth/logout", {});
+    await request("/auth/login", { username: "recepcion", password: "clave-ficticia-qa" });
     const [room, dorm] = (await request("/rooms")).body;
     const day = localDay();
     const dateAfter = (n) => new Date(Date.parse(day) + n * 86400000).toISOString().slice(0, 10);
@@ -31,6 +34,15 @@ test("las habitaciones de un grupo tienen hospedaje, servicios y pagos independi
         { room_id: room.id, pax: 2, unit_ids: [room.units[0].id], room_nightly_cents: 12000 },
         { room_id: dorm.id, pax: 2, unit_ids: dorm.units.slice(0, 2).map((unit) => unit.id), room_nightly_cents: 8001 },
       ] };
+    await run({ db, request, room, dorm, day, dateAfter, stay });
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+    db.close();
+  }
+}
+
+test("las habitaciones de un grupo tienen hospedaje, servicios y pagos independientes", () =>
+  withReception(async ({ db, request, room, dorm, day, dateAfter, stay }) => {
     assert.equal((await request("/reservations", { ...stay, nightly_cents: 20000 })).status, 400);
     const booking = await request("/reservations", stay);
     assert.equal(booking.status, 201, booking.body.error);
@@ -69,8 +81,56 @@ test("las habitaciones de un grupo tienen hospedaje, servicios y pagos independi
     assert.equal((await request(path, { ...stay, check_out: dateAfter(3), group_folio_by_room: 0 }, "PUT")).status, 409);
     assert.equal((await request("/folios")).body.length, 2);
     assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
-  } finally {
-    await new Promise((resolve) => server.close(resolve));
-    db.close();
-  }
-});
+  }));
+
+test("recepción separa un grupo existente y conserva los consumos, abonos y la reserva", () =>
+  withReception(async ({ db, request, room, dorm, day, stay }) => {
+    const booking = await request("/reservations", { ...stay, group_folio_by_room: 0 });
+    assert.equal(booking.status, 201, booking.body.error);
+    const [before] = (await request("/reservations")).body;
+    const [original] = (await request("/folios")).body;
+    const path = `/reservations/${booking.body.id}/room-folios/split`;
+    const folio = `/folios/${original.id}`;
+    const preview = (await request(path)).body;
+    assert.deepEqual(preview.rooms.map((entry) => entry.nightly_cents), [10000, 10001]);
+    const service = await request(folio + "/services", { day, service: "Lavandería", detail: "Una bolsa", total_cents: 1000 });
+    const payment = await request(folio + "/payments", { day, method: "QR", service_id: service.body.id, amount_cents: 400 });
+    assert.equal(payment.status, 201, payment.body.error);
+    const rooms = [{ room_id: room.id, nightly_cents: 12000 }, { room_id: dorm.id, nightly_cents: 8001 }];
+    const services = [{ id: service.body.id, room_id: dorm.id }];
+    assert.equal((await request(path, { version: preview.version, rooms, services })).status, 409);
+    const current = (await request(path)).body;
+    assert.equal(current.services[0].paid_cents, 400);
+    assert.equal((await request(path, { version: current.version, rooms, services: [] })).status, 400);
+    assert.equal((await request("/folios")).body.length, 1);
+    const paymentBefore = db.prepare("SELECT * FROM folio_payments WHERE id=?").get(payment.body.id);
+    assert.equal((await request(path, { version: current.version, rooms, services })).status, 200);
+    assert.equal((await request(path, { version: current.version, rooms, services })).status, 409);
+    const [after] = (await request("/reservations")).body;
+    for (const key of ["id", "guest_name", "check_in", "check_out", "status", "guests", "unit_ids", "occupancy"])
+      assert.deepEqual(after[key], before[key]);
+    assert.equal(after.group_folio_by_room, 1);
+    assert.deepEqual(after.room_folios.map((sheet) => sheet.balance_cents), [24000, 16602]);
+    const dormId = after.room_folios.find((sheet) => sheet.room_id === dorm.id).id;
+    const paymentAfter = db.prepare("SELECT * FROM folio_payments WHERE id=?").get(payment.body.id);
+    assert.deepEqual({ ...paymentAfter }, { ...paymentBefore, folio_id: dormId });
+    const moved = (await request(`/folios/${dormId}`)).body.entries.find((entry) => entry.service_id === service.body.id);
+    assert.equal(moved.paid_cents, 400);
+    assert.equal(moved.balance_cents, 600);
+    assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
+  }));
+
+test("una hoja con hospedaje abonado conserva la modalidad y su cobro", () =>
+  withReception(async ({ request, stay, day }) => {
+    const booking = await request("/reservations", { ...stay, group_folio_by_room: 0 });
+    const [original] = (await request("/folios")).body;
+    const payment = await request(`/folios/${original.id}/payments`,
+      { day, method: "QR", lodging_day: day, amount_cents: 400 });
+    assert.equal(payment.status, 201, payment.body.error);
+    const path = `/reservations/${booking.body.id}/room-folios/split`;
+    assert.match((await request(path)).body.error, /abonos de hospedaje/);
+    assert.equal((await request(path, {})).status, 409);
+    const [reservation] = (await request("/reservations")).body;
+    assert.equal(reservation.group_folio_by_room, 0);
+    assert.equal(reservation.lodging_paid_cents, 400);
+  }));

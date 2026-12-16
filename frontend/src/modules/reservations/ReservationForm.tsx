@@ -12,6 +12,7 @@ import { lodgingTotal, normalRoomRate, occupiedUnits } from "../../lib/lodging";
 import { GroupRooms } from "./GroupRooms";
 import { AddGuest } from "./AddGuest";
 import { DocumentScanner } from "./DocumentScanner";
+import { SplitGroupFolios, loadRoomSplitPlan } from "./SplitGroupFolios";
 
 export function ReservationForm({
   data,
@@ -32,6 +33,8 @@ export function ReservationForm({
 }) {
   const r = reservation;
   const [reopening, setReopening] = useState(false);
+  const [splitPlan, setSplitPlan] = useState<Awaited<ReturnType<typeof loadRoomSplitPlan>> | null>(null);
+  const [splitError, setSplitError] = useState("");
   const [reopenError, setReopenError] = useState("");
   const [bedDay] = useState(today);
   const currentSpans = r?.occupancy.filter((span) => span.starts_on <= bedDay && span.ends_on > bedDay) ?? [];
@@ -168,6 +171,19 @@ export function ReservationForm({
     setGroup(true);
   }
 
+  async function prepareRoomSplit() {
+    if (!r || busy) return;
+    setBusy(true);
+    setSplitError("");
+    try {
+      setSplitPlan(await loadRoomSplitPlan(r.id));
+    } catch (error) {
+      setSplitError((error as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function reopenStay(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!r || busy) return;
@@ -243,7 +259,7 @@ export function ReservationForm({
           check_out: end,
           platform_id: platformId,
           nightly_cents:
-            r?.nightly_cents === null && !rate ? undefined : cents(rate),
+            r?.nightly_cents === null && (splitGroup || !rate) ? undefined : cents(rate),
           arrival_time: form.get("arrival_time"),
           status: operation === "pay_stay" ? r?.status : operation === "advance" ? "pending" : operation ||
             (status === "confirmed" && r && ["in_house", "checked_out", "cancelled"].includes(r.status) ? r.status : status),
@@ -296,8 +312,11 @@ export function ReservationForm({
   </Modal>;
 
   return (
-    <Modal title={addingGuest ? "Ampliar huéspedes" : r ? `Reserva${group ? " de grupo" : ""} #${r.id}` : "Nueva reserva"}
+    <Modal title={splitPlan && r ? `Separar hojas · Reserva #${r.id}` : addingGuest ? "Ampliar huéspedes" : r ? `Reserva${group ? " de grupo" : ""} #${r.id}` : "Nueva reserva"}
       className={group ? "group-reservation-dialog" : undefined} onClose={onClose}>
+      {splitPlan && r && <SplitGroupFolios reservationId={r.id} rooms={data.rooms} plan={splitPlan}
+        onBack={() => setSplitPlan(null)} onSaved={async () => { await onSaved(); onClose(); }} />}
+      <div hidden={!!splitPlan}>
       {addingGuest && r ? <AddGuest reservation={r} data={data} onSaved={async () => {
         await onSaved();
         onClose();
@@ -534,6 +553,14 @@ export function ReservationForm({
             <option value="room">Una hoja por habitación o dormitorio</option>
           </select>
         </label>}
+        {r && group && !splitGroup && r.status !== "cancelled" && <>
+          <div className="row-actions">
+            <button type="button" className="button secondary compact" disabled={busy} onClick={() => void prepareRoomSplit()}>
+              <Icon name="receipt" size={16} /> Separar hojas por habitación
+            </button>
+          </div>
+          <ErrorBox message={splitError} />
+        </>}
         {splitGroup && groupRoomAccounts.length > 0 && <section className="group-rooms" aria-label="Hojas por habitación">
           <h3>Hojas por habitación</h3>
           <div className="form-grid">
@@ -739,6 +766,7 @@ export function ReservationForm({
         )}
         </>}
       </form>}
+      </div>
       {reopening && r && <Modal title="Revertir salida" onClose={() => { if (!busy) setReopening(false); }}>
         <form className="form-stack" onSubmit={reopenStay}>
           <ErrorBox message={reopenError} />

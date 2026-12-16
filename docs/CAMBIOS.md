@@ -1,5 +1,11 @@
 # Cambios y decisiones importantes
 
+## 2026-12-16 — Separación de hojas en grupos ya registrados
+
+- Desde **Editar** en una reserva de grupo, recepción puede separar una hoja conjunta y distribuir la tarifa nocturna original y los consumos por cuarto. Se conservan la reserva, sus plazas y los comprobantes, abonos y devoluciones de los consumos.
+- La distribución y su auditoría se guardan en la misma transacción. Si la hoja tiene abonos de hospedaje vigentes, la separación se bloquea hasta definir cómo conciliarlos. El cambio utiliza el esquema 028 y se aplica al confirmar desde el modal.
+- Pasaron las 21 pruebas, TypeScript y la compilación. En Chrome, con base temporal y una cuenta de recepción, se verificó la separación con un consumo abonado y el pago posterior de un solo dormitorio. Cambios incluidos en v1.26.1.
+
 ## 2026-12-16 — Hojas por habitación para reservas de grupo
 
 - Al crear un grupo, recepción puede elegir una hoja conjunta o una por habitación o dormitorio. Las hojas separadas tienen tarifas base, consumos, pagos y saldos por cuarto. El número y el titular de la reserva siguen siendo comunes.
