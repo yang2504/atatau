@@ -19,7 +19,51 @@ const addedGuests = (db, id) => db.prepare(`SELECT id,name,joined_on,unit_id,nig
   FROM guests WHERE reservation_id=? AND joined_on IS NOT NULL ORDER BY id`).all(id);
 
 function staySplit(db, id) {
-  return db.prepare("SELECT 1 FROM reservation_splits WHERE source_id=? OR child_id=?").get(id, id);
+  return db.prepare(`SELECT 1 FROM reservation_splits WHERE source_id=:id OR child_id=:id
+    UNION ALL SELECT 1 FROM reservation_private_shares WHERE owner_id=:id OR reservation_id=:id LIMIT 1`).get({ id });
+}
+
+function privateSharing(db, id) {
+  return db.prepare("SELECT * FROM reservation_private_shares WHERE reservation_id=? OR owner_id=? ORDER BY day,reservation_id").all(id, id);
+}
+
+function paxInRoom(db, reservationId, unitId, day) {
+  return db.prepare(`SELECT COALESCE((SELECT a.pax FROM allocations a WHERE a.reservation_id=r.id AND a.unit_id=:unit),r.pax)
+    - (SELECT COUNT(*) FROM reservation_splits sp JOIN reservation_split_guests g ON g.child_id=sp.child_id
+       WHERE sp.source_id=r.id AND sp.day<=:day)
+    + (SELECT COUNT(*) FROM guests g WHERE g.reservation_id=r.id AND g.joined_on<=:day AND g.unit_id=:unit) AS pax
+    FROM reservations r WHERE id=:id AND check_in<=:day AND check_out>:day AND status NOT IN ('cancelled','no_show')`)
+    .get({ id: reservationId, unit: unitId, day })?.pax ?? 0;
+}
+
+export function privateVacancy(db, owner, unit, capacity, start, end) {
+  const members = db.prepare(`SELECT child_id,starts_on FROM reservation_shared_room_owner
+    WHERE owner_id=? AND unit_id=?`).all(owner, unit);
+  let free = capacity;
+  for (const day of nightDates(start, end)) {
+    const used = paxInRoom(db, owner, unit, day) + members.reduce((sum, member) =>
+      sum + (member.starts_on <= day ? paxInRoom(db, member.child_id, unit, day) : 0), 0);
+    free = Math.min(free, capacity - used);
+  }
+  return free;
+}
+
+function availablePrivateShares(db, sourceId, start, end) {
+  return db.prepare(`SELECT u.id AS unit_id,u.capacity,rm.id AS room_id,r.id AS owner_id,r.guest_name
+    FROM reservation_occupancy o JOIN units u ON u.id=o.unit_id JOIN rooms rm ON rm.id=u.room_id
+    JOIN reservations r ON r.id=o.reservation_id
+    WHERE rm.type='private' AND rm.active=1 AND u.active=1 AND r.status='in_house' AND r.id<>:source
+      AND o.starts_on<=:start AND o.ends_on>=:end AND r.check_out>=:end`)
+    .all({ source: sourceId, start, end })
+    .map((room) => ({ ...room, free_pax: privateVacancy(db, room.owner_id, room.unit_id, room.capacity, start, end) }))
+    .filter((room) => room.free_pax > 0);
+}
+
+function validatePrivateShare(db, source, owner, unit, pax, day, end) {
+  const destination = availablePrivateShares(db, source, day, end)
+    .find((room) => room.unit_id === unit && room.owner_id === owner);
+  if (!destination || destination.free_pax < pax)
+    fail("La habitación compartida ya no tiene plazas suficientes para todas esas noches.", 409);
 }
 
 function occupiedUnit(db) {
@@ -188,6 +232,7 @@ export function listReservations(db, full = 1) {
       paid_nights: paidNights(db, r.id, r.nightly_cents, rates),
       ...reservationFolioBalances(db, r.id),
       partial_stays: partialStayDetails(db, r.id),
+      private_shares: privateSharing(db, r.id),
       room_assignments: roomAssignments(db, r.id),
       added_guests: addedGuests(db, r.id),
       moves: movesFor(db, r.id),
@@ -283,7 +328,8 @@ function moveReservation(db, id, body, user) {
   return transaction(db, () => {
     const r = db.prepare("SELECT * FROM reservations WHERE id=?").get(id);
     if (!r) fail("Reserva inexistente.", 404);
-    if (staySplit(db, id)) fail("La estadía ya tiene una reserva vinculada.", 409);
+    if (db.prepare("SELECT 1 FROM reservation_shared_room_owner WHERE child_id=? OR owner_id=?").get(id, id))
+      fail("La habitación tiene una reserva compartida. Usa Separar huéspedes y cuenta para trasladar a parte del grupo.", 409);
     const reopening = r.status === "checked_out" && r.check_out === localDay();
     if ((!["pending", "confirmed", "in_house"].includes(r.status) && !reopening) ||
         roomAssignments(db, id).length || addedGuests(db, id).length)
@@ -296,6 +342,9 @@ function moveReservation(db, id, body, user) {
     if (day < r.check_in || (moves.length && day <= moves.at(-1).day) || day > r.check_out ||
         day < localDay() || end < r.check_out || end <= day || Date.parse(end) - Date.parse(r.check_in) > 366 * 86400000)
       fail("Elige una fecha de traslado válida y una salida posterior. Conserva las noches ya reservadas.");
+    const splits = partialStayDetails(db, id).filter((split) => split.source_id === id);
+    if (splits.some((split) => split.day > day)) fail("El traslado debe ser posterior a las separaciones programadas.", 409);
+    const pax = r.pax - splits.reduce((count, split) => count + split.guest_ids.length, 0);
     const ids = body.unit_ids;
     if (!Array.isArray(ids) || !ids.length || ids.length > 30 || new Set(ids).size !== ids.length)
       fail("Selecciona las plazas del cuarto de destino.");
@@ -305,14 +354,19 @@ function moveReservation(db, id, body, user) {
       fail("Una de las plazas ya no está habilitada.");
     const first = units[0];
     if (units.some((unit) => unit.room_id !== first.room_id) ||
-        (first.type === "private" ? units.length !== 1 || r.pax > first.capacity : units.length !== r.pax))
+        (first.type === "private" ? units.length !== 1 || pax > first.capacity : units.length !== pax))
       fail("Elige un cuarto con capacidad suficiente o una cama por persona.");
     const previousUnits = occupancyFor(db, id).filter((span) => span.starts_on <= day && span.ends_on >= day &&
       span.ends_on === r.check_out);
     if (!previousUnits.length || find.get(previousUnits[0].unit_id).room_id === first.room_id)
       fail("Selecciona un cuarto distinto al actual.");
     const overlap = occupiedUnit(db);
-    if (units.some((unit) => overlap.get({ unit: unit.id, id, end, start: day })))
+    const share = body.share_with_reservation_id == null ? null : integer(body.share_with_reservation_id, "Reserva anfitriona");
+    if (share) {
+      if (r.status !== "in_house") fail("Registra la llegada antes de trasladar a una habitación compartida.", 409);
+      validatePrivateShare(db, id, share, first.id, pax, day, end);
+    }
+    else if (units.some((unit) => overlap.get({ unit: unit.id, id, end, start: day })))
       fail("El cuarto o una cama de destino está ocupada en esas fechas.", 409);
     const rate = body.nightly_cents == null ? null : integer(body.nightly_cents, "Tarifa por noche", 0, MAX_NIGHTLY_CENTS);
     if (end > r.check_out && rate === null) fail("Indica la tarifa de las noches adicionales.");
@@ -320,6 +374,8 @@ function moveReservation(db, id, body, user) {
     const before = reservationSnapshot(db, r, rates);
     const insert = db.prepare("INSERT INTO reservation_moves(reservation_id,day,unit_id) VALUES(?,?,?)");
     for (const unit of units) insert.run(id, day, unit.id);
+    if (share) db.prepare("INSERT INTO reservation_private_shares(reservation_id,owner_id,unit_id,day) VALUES(?,?,?,?)")
+      .run(id, share, first.id, day);
     const status = reopening ? "in_house" : r.status;
     db.prepare("UPDATE reservations SET check_out=?,status=? WHERE id=?").run(end, status, id);
     if (reopening) reverseDeparture(db, id, user);
@@ -362,6 +418,7 @@ function updateLinkedStay(db, previous, body, user, extension, operational, reop
       if (!extension && end > previous.check_out) fail("Usa Alargar estadía para indicar la tarifa de las noches nuevas.");
       if (end < previous.check_out) {
         if (db.prepare("SELECT 1 FROM reservation_splits WHERE source_id=? AND day>=?").get(id, end) ||
+            db.prepare("SELECT 1 FROM reservation_private_shares WHERE (owner_id=? OR reservation_id=?) AND day>=?").get(id, id, end) ||
             db.prepare("SELECT 1 FROM reservation_bed_changes WHERE reservation_id=? AND day>=?").get(id, end) ||
             db.prepare("SELECT 1 FROM reservation_moves WHERE reservation_id=? AND day>=?").get(id, end))
           fail("La nueva salida quitaría una separación o cambio de plaza registrado.", 409);
@@ -410,6 +467,13 @@ function updateLinkedStay(db, previous, body, user, extension, operational, reop
     if (relevant.some((span) => span.ends_on > from && (!active.get(span.unit_id) ||
         overlap.get({ id: occupiedBy, unit: span.unit_id, start: span.starts_on < from ? from : span.starts_on, end: span.ends_on }))))
       fail("Una habitación o cama está ocupada o inhabilitada para esas noches.", 409);
+    const sharedUnits = shared ? [{ unit_id: shared.unit_id }] :
+      db.prepare("SELECT DISTINCT unit_id FROM reservation_shared_room_owner WHERE owner_id=?").all(id);
+    for (const { unit_id } of sharedUnits) {
+      const { capacity } = db.prepare("SELECT capacity FROM units WHERE id=?").get(unit_id);
+      if (privateVacancy(db, occupiedBy, unit_id, capacity, from, end) < 0)
+        fail("La habitación compartida supera su capacidad en las nuevas fechas.", 409);
+    }
   }
   if (extension) setNightlyRates(db, after, previous.check_out, end, extensionRate);
   if (reopening) reverseDeparture(db, id, user);
@@ -943,7 +1007,7 @@ function partialStayPlan(db, id, requestedDay) {
   if (outbound.some((split) => split.day > day))
     fail("Elige una noche desde la última separación programada.", 409);
   const released = new Set(outbound.flatMap((split) => split.guest_ids));
-  const shared = db.prepare("SELECT unit_id FROM reservation_shared_room_owner WHERE child_id=?").get(id);
+  const shared = db.prepare("SELECT unit_id FROM reservation_shared_room_owner WHERE child_id=? AND starts_on<=?").get(id, day);
   const spans = shared ? [{ unit_id: shared.unit_id, ends_on: r.check_out }] :
     occupancyFor(db, id).filter((span) => span.starts_on <= day && day < span.ends_on)
     .sort((a, b) => a.original_unit_id - b.original_unit_id);
@@ -983,6 +1047,7 @@ function splitPartialStay(db, id, body, user) {
     const targetRate = integer(body.target_nightly_cents, "Tarifa de la nueva hoja", 0, MAX_NIGHTLY_CENTS);
     const credit = integer(body.credit_cents, "Abono a trasladar", 0, MAX_NIGHTLY_CENTS * 366);
     const sharedUnit = mode === "keep" && room.type === "private" ? selected[0].unit_id : null;
+    const share = mode === "move" && body.share_with_reservation_id != null ? integer(body.share_with_reservation_id, "Reserva anfitriona") : null;
     const roomUnits = mode === "keep" ? selected.map((guest) => guest.unit_id) : body.unit_ids;
     const find = db.prepare("SELECT u.*,r.active AS room_active,r.type FROM units u JOIN rooms r ON r.id=u.room_id WHERE u.id=?");
     if (!sharedUnit) {
@@ -995,7 +1060,8 @@ function splitPartialStay(db, id, body, user) {
           (first.type === "private" ? units.length !== 1 || selected.length > first.capacity : units.length !== selected.length))
         fail("Elige un cuarto distinto con capacidad suficiente o una cama habilitada por persona.");
       const overlap = occupiedUnit(db);
-      if (units.some((unit) => overlap.get({ unit: unit.id, id, start: day, end: r.check_out })))
+      if (share) validatePrivateShare(db, id, share, first.id, selected.length, day, r.check_out);
+      else if (units.some((unit) => overlap.get({ unit: unit.id, id, start: day, end: r.check_out })))
         fail("El cuarto o una cama ya está ocupada en esas fechas.", 409);
     }
     const before = reservationSnapshot(db, r, rates);
@@ -1012,7 +1078,9 @@ function splitPartialStay(db, id, body, user) {
       copy.run(child.id, guest.name);
       link.run(child.id, guest.id, guest.slot);
     }
-    if (!sharedUnit) {
+    if (share) db.prepare("INSERT INTO reservation_private_shares(reservation_id,owner_id,unit_id,day) VALUES(?,?,?,?)")
+      .run(child.id, share, roomUnits[0], day);
+    if (!sharedUnit && !share) {
       const allocate = db.prepare("INSERT INTO allocations(reservation_id,unit_id) VALUES(?,?)");
       for (const unitId of roomUnits) allocate.run(child.id, unitId);
     }
@@ -1031,6 +1099,13 @@ function splitPartialStay(db, id, body, user) {
 export function reservationModule(db) {
   const router = Router();
   router.get("/", (req, res) => res.json(listReservations(db, canSeeSuperadmin(req.user))));
+  router.get("/:id/private-destinations", (req, res) => {
+    const start = date(req.query.day), end = date(req.query.end);
+    const id = integer(Number(req.params.id), "Reserva");
+    if (start < localDay() || end <= start || Date.parse(end) - Date.parse(start) > 366 * 86400000)
+      fail("Elige las fechas del traslado para consultar las plazas.");
+    res.json(availablePrivateShares(db, id, start, end));
+  });
   router.get("/breakfast", (req, res) => {
     const day = date(req.query.day);
     // Breakfast is served the morning after each booked night, including checkout.
@@ -1049,8 +1124,8 @@ export function reservationModule(db) {
         JOIN units u ON u.id=o.unit_id LEFT JOIN allocations a ON a.reservation_id=r.id AND a.unit_id=o.original_unit_id
         GROUP BY r.id,u.room_id
         UNION ALL
-        SELECT r.id,u.room_id,r.pax FROM stays r JOIN reservation_splits sp ON sp.child_id=r.id
-        JOIN units u ON u.id=sp.shared_unit_id
+        SELECT r.id,u.room_id,r.pax FROM stays r JOIN reservation_shared_room_owner sp ON sp.child_id=r.id AND sp.starts_on<?
+        JOIN units u ON u.id=sp.unit_id
       ), places AS (
         SELECT *,SUM(pax) OVER (PARTITION BY reservation_id ORDER BY room_id) AS last_position
         FROM rooms_for_stay
@@ -1064,7 +1139,7 @@ export function reservationModule(db) {
       FROM stays r JOIN guests g ON g.reservation_id=r.id JOIN units u ON u.id=g.unit_id
       JOIN rooms room ON room.id=u.room_id WHERE g.joined_on<?
       ORDER BY room_name,reservation_id,g.id
-    `).all(day, day, day, day, day, day);
+    `).all(day, day, day, day, day, day, day);
     res.json(guests);
   });
   router.post("/", (req, res) =>

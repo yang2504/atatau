@@ -95,7 +95,8 @@ export function ReservationList({ reservations, rooms, day, onEdit }: {
               ? reservation.occupancy.filter((span) => span.starts_on <= day && day < span.ends_on) : reservation.occupancy;
             const unitIds = new Set(occupancy.map((span) => span.unit_id));
             const links = reservation.partial_stays;
-            const sharedUnit = links.find((split) => split.child_id === reservation.id)?.shared_unit_id;
+            const sharedUnit = reservation.private_shares.find((share) => share.reservation_id === reservation.id)?.unit_id
+              ?? links.find((split) => split.child_id === reservation.id)?.shared_unit_id;
             if (sharedUnit) unitIds.add(sharedUnit);
             return <tr key={reservation.id} role="row">
               <td role="cell" className="reservation-list-guest">
@@ -103,6 +104,7 @@ export function ReservationList({ reservations, rooms, day, onEdit }: {
                 <small className="cell-sub">{assignments.length ? "Grupo" : "Reserva"} #{reservation.id}</small>
                 {!!links.length && <small className="cell-sub">Vinculada a {links
                   .map((split) => `#${split.child_id === reservation.id ? split.source_id : split.child_id}`).join(", ")}</small>}
+                {!!reservation.private_shares.length && <small className="cell-sub">Habitación compartida</small>}
                 <small className="cell-sub">{reservation.platform_name}</small>
               </td>
               <td role="cell" className="reservation-list-stay">

@@ -262,7 +262,7 @@ export function ReservationForm({
         if (fields) {
           await api(`/reservations/${r.id}`, {
             expected_check_in: r.check_in, expected_check_out: r.check_out, check_in: r.check_in,
-            check_out: fields.get("check_out"), guest_name: fields.get("guest_name"),
+            check_out: end, guest_name: fields.get("guest_name"),
             comments: fields.get("comments"), breakfast: Number(fields.has("breakfast")),
             arrival_time: fields.get("arrival_time"), platform_id: Number(fields.get("platform_id")),
             guest_names: r.guests.filter((guest) => fields.has(`linked_guest_${guest.id}`))
@@ -397,11 +397,12 @@ export function ReservationForm({
       <PartialStay reservation={r} data={data} onClose={() => setSeparatingStay(false)}
         onSaved={async () => { await onSaved(); onClose(); }} />
     </Suspense>;
-  if (r?.partial_stays.length) {
+  if (r && (r.partial_stays.length || r.private_shares.length)) {
     const outgoing = r.partial_stays.filter((split) => split.source_id === r.id);
     const separate = new Set(outgoing.filter((split) => split.day <= today()).flatMap((split) => split.guest_ids));
     const incoming = r.partial_stays.find((split) => split.child_id === r.id);
-    const roomUnits = incoming?.shared_unit_id ? [incoming.shared_unit_id] :
+    const privateShare = r.private_shares.find((share) => share.reservation_id === r.id)?.unit_id ?? incoming?.shared_unit_id;
+    const roomUnits = privateShare ? [privateShare] :
       [...new Set(r.occupancy.filter((span) => span.starts_on < r.check_out && span.ends_on >= r.check_out).map((span) => span.unit_id))];
     const rooms = data.rooms.filter((room) => room.units.some((unit) => roomUnits.includes(unit.id)));
     if (extendingLinked) return <ExtendStay reservation={r} rooms={rooms} reopening={r.status === "checked_out"}
@@ -412,22 +413,23 @@ export function ReservationForm({
         {!saved && <>
           <label>Titular de la reserva<input name="guest_name" defaultValue={r.guest_name} maxLength={100} required /></label>
           <p>{rooms.map((room) => room.name).join(" · ")} · {paxOn(r, today())} PAX</p>
-          <div className="form-grid">
-            <label>Llegada registrada<input type="date" value={r.check_in} readOnly /></label>
-            <label>Fecha de salida<input type="date" name="check_out" defaultValue={r.check_out}
-              min={r.check_out < today() ? r.check_out : today()} max={r.check_out} readOnly={r.status !== "in_house"} required /></label>
-          </div>
+          <StayDates start={r.check_in} end={end} fixedStart minEnd={today()} maxEnd={r.check_out}
+            readOnly={r.status !== "in_house"} onChange={(_, nextEnd) => setEnd(nextEnd)} />
           <p className="form-note">Puedes acortar la salida si las noches que se quitan no tienen abonos ni cambios registrados. Usa Alargar estadía para añadir noches.</p>
           <div className="row-actions">
             {r.status === "in_house" && <button type="button" className="button secondary" disabled={busy}
               onClick={() => setExtendingLinked(true)}>Alargar estadía</button>}
             {canSplitStay(r) && <button type="button" className="button secondary" disabled={busy}
               onClick={() => setSeparatingStay(true)}>Separar huéspedes y cuenta</button>}
+            {onMove && <button type="button" className="button secondary" disabled={busy}
+              onClick={() => onMove(r)}>Cambiar de habitación</button>}
           </div>
           <details>
             <summary>Reservas vinculadas y huéspedes actuales</summary>
             <ul>{r.partial_stays.map((split) => <li key={split.child_id}>
               Reserva #{split.source_id === r.id ? split.child_id : split.source_id} · Desde el {shortDate(split.day, true)}
+            </li>)}{r.private_shares.map((share) => <li key={share.reservation_id}>
+              Habitación compartida con reserva #{share.owner_id === r.id ? share.reservation_id : share.owner_id} · Desde el {shortDate(share.day, true)}
             </li>)}</ul>
             <div className="form-grid">
               {r.guests.filter((guest) => !separate.has(guest.id)).map((guest, i) =>

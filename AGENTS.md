@@ -20,7 +20,7 @@ Usar React + TypeScript en frontend y JavaScript ESM en backend. Mantener SQL pa
 ## Invariantes
 
 - Fechas ISO `YYYY-MM-DD`, rango `[entrada, salida)`, sin convertir noches a la zona horaria del navegador.
-- Privada = una unidad exclusiva; dormitorio = una unidad por cama.
+- Privada = una unidad exclusiva para reservas nuevas. Un traslado explícito puede vincularse a la reserva anfitriona y compartir su privada. Se valida el PAX combinado por noche y cada cuenta conserva su hoja. Dormitorio = una unidad por cama.
 - Una reserva común ocupa una habitación. Una reserva de grupo ocupa dos o más con las mismas fechas, con una hoja conjunta o una por habitación. Cada dormitorio usa exactamente una cama por PAX asignado.
 - Cruce si `existente.entrada < nueva.salida && existente.salida > nueva.entrada`. Las reservas canceladas no bloquean; las salidas conservan su historial de fechas.
 - Validación, asignaciones, huéspedes, hojas y auditoría deben persistir en una misma transacción SQLite. No separar comprobación de disponibilidad y escritura por `await`.

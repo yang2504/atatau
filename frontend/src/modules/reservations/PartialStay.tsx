@@ -4,6 +4,7 @@ import { addDays, api, daysBetween, today } from "../../lib/api";
 import { occupiedUnits } from "../../lib/lodging";
 import { cents, money } from "../../lib/money";
 import type { Data, Reservation } from "../../lib/types";
+import { usePrivateDestinations } from "./privateDestinations";
 
 type Plan = {
   day: string;
@@ -48,6 +49,7 @@ export function PartialStay({ reservation: r, data, onClose, onSaved }: {
   }, [day, path]);
 
   const count = selected.length;
+  const privateDestinations = usePrivateDestinations(r.id, day, r.check_out, mode === "move");
   const eligible = plan?.people.length ?? 0;
   const originalRate = plan?.nightly_cents ?? 0;
   const suggested = eligible ? Math.floor(originalRate * count / eligible) : 0;
@@ -58,7 +60,10 @@ export function PartialStay({ reservation: r, data, onClose, onSaved }: {
   const blocked = new Set(data.reservations.filter((entry) => entry.id !== r.id)
     .flatMap((entry) => occupiedUnits(entry, day, r.check_out)));
   const places = count === 0 ? [] : data.rooms.filter((room) => room.active && room.id !== plan?.room.room_id)
-    .map((room) => ({ room, available: room.units.filter((unit) => unit.active && !blocked.has(unit.id)) }))
+    .map((room) => {
+      const share = privateDestinations.find((place) => place.room_id === room.id && place.free_pax >= count);
+      return { room, share, available: room.units.filter((unit) => unit.active && (!blocked.has(unit.id) || unit.id === share?.unit_id)) };
+    })
     .filter(({ room, available }) => room.type === "private" ? room.capacity >= count && available.length : available.length >= count);
   const destination = places.find(({ room }) => room.id === roomId);
   const units = destination?.room.type === "private" ? [destination.available[0].id]
@@ -86,6 +91,7 @@ export function PartialStay({ reservation: r, data, onClose, onSaved }: {
       if (!applied && plan) {
         await api(path, { version: plan.version, day, mode, guest_ids: selected, unit_ids: units,
           source_nightly_cents: source, target_nightly_cents: target, credit_cents: transferred,
+          share_with_reservation_id: destination?.share?.owner_id,
           holder: holder.trim() || defaultHolder });
         applied = true;
         setSaved(true);
@@ -133,7 +139,8 @@ export function PartialStay({ reservation: r, data, onClose, onSaved }: {
             <label>Habitación de destino<select value={destination ? roomId : ""} required
               onChange={(event) => { setRoomId(Number(event.target.value)); setBeds([]); }}>
               <option value="">{places.length ? "Elegir habitación" : "Sin habitaciones disponibles para esta selección"}</option>
-              {places.map(({ room }) => <option key={room.id} value={room.id}>{room.name}</option>)}
+              {places.map(({ room, share }) => <option key={room.id} value={room.id}>{room.name}
+                {share && ` · Compartir con ${share.guest_name} · ${share.free_pax} plazas libres`}</option>)}
             </select></label>
             {destination?.room.type === "dorm" && <fieldset><legend>Camas de destino</legend>
               <div className="bed-options">{destination.available.map((unit) => <label className="bed-option" key={unit.id}>

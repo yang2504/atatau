@@ -90,6 +90,56 @@ test("traslada a dos de cuatro, conserva noches y recibo y aplica el abono manua
     assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
   }));
 
+test("una privada para cuatro con dos huéspedes admite un traslado de dos, con hojas separadas", () =>
+  reception(async ({ send, db, room, dorm, day, date, stay }) => {
+    db.prepare("UPDATE rooms SET capacity=4 WHERE id=?").run(room.id);
+    db.prepare("UPDATE units SET capacity=4 WHERE room_id=?").run(room.id);
+    const owner = (await send("/reservations", { ...stay, guest_name: "Amigas", pax: 2, unit_ids: [room.units[0].id] })).body.id;
+    const moving = (await send("/reservations", { ...stay, guest_name: "Visitantes", pax: 2, unit_ids: dorm.units.slice(0, 2).map((u) => u.id) })).body.id;
+    const { body: invoices } = await send("/folios");
+    const oldInvoice = invoices.find((f) => f.reservation_id === moving);
+    const path = `/reservations/${moving}`;
+    const rooms = (await send(`${path}/private-destinations?day=${day}&end=${date(2)}`)).body;
+    assert.deepEqual(rooms.map((item) => [item.room_id, item.owner_id, item.free_pax]), [[room.id, owner, 2]]);
+    const move = { day, check_out: date(2), unit_ids: [room.units[0].id],
+      expected_check_out: date(2), expected_last_move: null };
+    assert.equal((await send(path + "/move", move)).status, 409);
+    const shared = await send(path + "/move", { ...move, share_with_reservation_id: owner });
+    assert.equal(shared.status, 200, shared.body.error);
+    assert.equal((await send(`${path}/private-destinations?day=${day}&end=${date(2)}`)).body.length, 0);
+    const current = (await send("/folios")).body.find((f) => f.reservation_id === moving);
+    assert.equal(current.id, oldInvoice.id);
+    assert.equal(current.room_id, room.id);
+    const breakfasts = (await send(`/reservations/breakfast?day=${date(1)}`)).body;
+    assert.equal(breakfasts.filter((entry) => entry.room_name === room.name).length, 4);
+    assert.equal((await send("/reservations", { ...stay, pax: 1, unit_ids: [room.units[0].id] })).status, 409);
+    assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
+  }));
+
+test("el traslado parcial a una privada ocupada valida las plazas de todas las noches", () =>
+  reception(async ({ send, db, room, dorm, day, date, stay }) => {
+    db.prepare("UPDATE rooms SET capacity=4 WHERE id=?").run(room.id);
+    db.prepare("UPDATE units SET capacity=4 WHERE room_id=?").run(room.id);
+    const other = { ...stay, guest_name: "Amigas", pax: 2, unit_ids: [room.units[0].id], check_out: date(1) };
+    const owner = (await send("/reservations", other)).body.id;
+    const source = (await send("/reservations", stay)).body.id;
+    const path = `/reservations/${source}/partial-stay`;
+    const plan = (await send(`${path}?day=${day}`)).body;
+    const args = { version: plan.version, day, mode: "move", guest_ids: plan.people.slice(2).map((guest) => guest.id),
+      unit_ids: [room.units[0].id], share_with_reservation_id: owner, holder: "Con sus amigas",
+      source_nightly_cents: 10000, target_nightly_cents: 10000, credit_cents: 0 };
+    assert.equal((await send(path, args)).status, 409);
+    assert.equal((await send(`/reservations/${owner}/extend`, { check_in: other.check_in, expected_check_in: other.check_in,
+      check_out: date(2), expected_check_out: date(1), extension_nightly_cents: 20000 })).status, 200);
+    const over = await send(path, { ...args, guest_ids: plan.people.slice(1).map((guest) => guest.id) });
+    assert.equal(over.status, 409);
+    const moved = await send(path, args);
+    assert.equal(moved.status, 201, moved.body.error);
+    const present = db.prepare("SELECT unit_id FROM reservation_occupancy WHERE reservation_id=? AND starts_on<=? AND ends_on>?").all(source, day, day);
+    assert.deepEqual(present.map(({ unit_id }) => unit_id), dorm.units.slice(0, 2).map(({ id }) => id));
+    assert.equal((await send("/folios")).body.find((invoice) => invoice.reservation_id === moved.body.id).room_id, room.id);
+  }));
+
 for (const type of ["dorm", "private"]) {
   test(`separa la cuenta sin mover huéspedes en ${type} y conserva la ocupación`, () =>
     reception(async ({ send, db, dorm, room, day, date, stay }) => {

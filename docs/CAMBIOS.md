@@ -1,5 +1,11 @@
 # Cambios y decisiones importantes
 
+## 2026-12-21 — Calendario en reservas vinculadas y traslado para compartir una privada
+
+- Volvió el calendario visual de entrada y salida al editar una reserva vinculada y al alargar su estadía. La llegada registrada sigue fija.
+- En traslados completos y parciales se puede elegir una privada ocupada mediante **Compartir con**, con plazas disponibles durante todas las noches. La migración 031 vincula las reservas y conserva sus hojas y cobros. Respaldar la carpeta de datos con Atatau cerrado.
+- Pasaron las 31 pruebas, TypeScript y la compilación. En Chrome se verificó el traslado de dos personas a una privada para cuatro que ya tenía dos alojadas, y el cambio de salida en el calendario. Cambios incluidos en v1.27.2.
+
 ## 2026-12-21 — Edición después de separar una estadía
 
 - El formulario de una reserva vinculada muestra la llegada y salida, permite cambiar los datos y recuperar **Alargar estadía**. Cada cuenta puede ajustar su salida: el sistema comprueba disponibilidad al ampliar y conserva las noches con abonos o cambios al acortar.

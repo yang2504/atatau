@@ -455,8 +455,8 @@ export function folioModule(db) {
       FROM (${folioQuery}) listed
       LEFT JOIN rooms room ON room.id=COALESCE(listed.assigned_room_id,(
         SELECT u.room_id FROM units u WHERE u.id=COALESCE(listed.extra_unit_id,
-          (SELECT a.unit_id FROM allocations a WHERE a.reservation_id=listed.reservation_id LIMIT 1),
-          (SELECT sp.shared_unit_id FROM reservation_splits sp WHERE sp.child_id=listed.reservation_id))
+          (SELECT sp.unit_id FROM reservation_shared_room_owner sp WHERE sp.child_id=listed.reservation_id),
+          (SELECT a.unit_id FROM allocations a WHERE a.reservation_id=listed.reservation_id LIMIT 1))
       ))
       WHERE listed.status<>'pending' OR EXISTS (
         SELECT 1 FROM allocations a WHERE a.reservation_id=listed.reservation_id AND a.pax IS NOT NULL

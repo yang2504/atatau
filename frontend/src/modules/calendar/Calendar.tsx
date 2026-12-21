@@ -325,7 +325,7 @@ export function Calendar({
                                   : "Con saldo";
                           };
                           const moved = r.moves.length > 0;
-                          const linked = r.partial_stays.length > 0;
+                          const linked = r.partial_stays.length > 0 || r.private_shares.length > 0;
                           const lastUnit = linked ? r.occupancy.find((item) => item.starts_on < r.check_out && item.ends_on >= r.check_out)?.original_unit_id
                             : moved ? r.moves.find((move) => move.day === r.moves.at(-1)?.day)?.unit_id : r.unit_ids[0];
                           const extendable = unit.active && !span.guest_id && lastUnit === span.original_unit_id &&
@@ -392,6 +392,9 @@ export function Calendar({
                                 <small>
                                   {!!r.camilo && <span>A/C CAMILO · </span>}
                                   {r.status === "pending" && <span className="reservation-pending-label">Pend. </span>}
+                                  {r.private_shares.some((share) => share.owner_id === r.id && share.unit_id === unit.id &&
+                                    share.day < end && data.reservations.some((guest) => guest.id === share.reservation_id && guest.check_out > start)) &&
+                                      <span>Compartida · </span>}
                                   {moved && <span>{span.ends_on === r.check_out ? "Traslado · " : "Anterior · "}</span>}
                                   {extra ? <span>Incorporación · </span> : place && <span>Grupo · </span>}
                                   {initials ? <span className="reservation-initials">{responsible.code}·{initials}</span>

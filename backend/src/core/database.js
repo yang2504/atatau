@@ -267,6 +267,12 @@ export function openDatabase(
       });
     } finally { db.exec("PRAGMA legacy_alter_table = OFF; PRAGMA foreign_keys = ON;"); }
   }
+  transaction(db, () => {
+    if (db.prepare("PRAGMA user_version").get().user_version >= 31) return;
+    db.exec(readFileSync(new URL("./031-private-room-sharing.sql", import.meta.url), "utf8"));
+    db.prepare("SELECT 1 FROM reservation_occupancy LIMIT 1").get();
+    db.exec("PRAGMA user_version = 31");
+  });
   db.prepare(
     "INSERT OR IGNORE INTO platforms (id,name,active) VALUES (1,'Sin reserva / directo',1),(2,'Booking',1),(3,'Hostelworld',1)",
   ).run();

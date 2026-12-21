@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { ErrorBox, Modal } from "../../components/UI";
 import { UsdConversion } from "../../components/UsdConversion";
+import { StayDates } from "./StayDates";
 import { addDays, api, daysBetween, shortDate, today } from "../../lib/api";
 import { lodgingTotal, normalRoomRate, paxOn } from "../../lib/lodging";
 import { cents, money } from "../../lib/money";
@@ -16,7 +17,7 @@ export function ExtendStay({ reservation, rooms, onClose, onSaved, onMove, reope
 }) {
   const r = reservation;
   const group = r.room_assignments.length > 0;
-  const linked = r.partial_stays.length > 0;
+  const linked = r.partial_stays.length > 0 || r.private_shares.length > 0;
   const pax = linked ? paxOn(r, r.check_out) : r.pax;
   const rates = rooms.map((room) => normalRoomRate(room,
     r.room_assignments.find((place) => place.room_id === room.id)?.pax ?? pax, r.breakfast));
@@ -63,11 +64,12 @@ export function ExtendStay({ reservation, rooms, onClose, onSaved, onMove, reope
         {onMove && <div className="row-actions"><button type="button" className="button secondary" onClick={onMove} disabled={busy}>
           Alargar en otra habitación
         </button></div>}
-        <div className="form-grid">
+        {linked ? <StayDates start={start} end={end} fixedStart minEnd={addDays(firstEnd, reopening ? 0 : 1)}
+          maxEnd={addDays(start, 366)} onChange={(_, nextEnd) => setEnd(nextEnd)} /> : <div className="form-grid">
           <label>Nueva llegada<input type="date" value={start} max={r.check_in} disabled={!!r.moves.length || linked}
             onChange={(e) => setStart(e.target.value)} required /></label>
           <label>Nueva salida<input type="date" value={end} min={firstEnd} onChange={(e) => setEnd(e.target.value)} required /></label>
-        </div>
+        </div>}
         <label>{group ? "Tarifa total del grupo por noche adicional" : `Tarifa normal por noche adicional para ${pax} PAX`} (Bs)
           <input inputMode="decimal" pattern="[0-9]{1,7}([.,][0-9]{1,2})?"
             value={rate} onChange={(e) => setRate(e.target.value)} required />

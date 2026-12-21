@@ -3,6 +3,7 @@ import { transaction } from "../core/database.js";
 import { text, integer, choice, fail, audit } from "../core/validation.js";
 import { MAX_NIGHTLY_CENTS } from "./lodging.js";
 import { localDay } from "../core/charges.js";
+import { privateVacancy } from "./reservations.js";
 
 export function listRooms(db) {
   return db
@@ -124,6 +125,15 @@ export function roomModule(db, admin) {
       );
     transaction(db, () => {
       const difference = capacity - room.capacity;
+      if ((!active || difference < 0) && room.type === "private") {
+        const day = localDay();
+        const shares = db.prepare(`SELECT sh.owner_id,sh.unit_id,MAX(r.check_out) AS ends_on
+          FROM reservation_shared_room_owner sh JOIN units u ON u.id=sh.unit_id
+          JOIN reservations r ON r.id=sh.child_id WHERE u.room_id=? AND r.check_out>?
+          AND r.status NOT IN ('cancelled','no_show') GROUP BY sh.owner_id,sh.unit_id`).all(id, day);
+        if (shares.some((share) => !active || privateVacancy(db, share.owner_id, share.unit_id, capacity, day, share.ends_on) < 0))
+          fail("La habitación tiene huéspedes que comparten la privada y quedarían sin plaza.", 409);
+      }
       if (difference !== 0) {
         const used = db.prepare(`SELECT DISTINCT a.unit_id,COALESCE(a.pax,r.pax) +
           (SELECT COUNT(*) FROM guests g WHERE g.reservation_id=r.id AND g.unit_id=a.unit_id) AS pax FROM allocations a

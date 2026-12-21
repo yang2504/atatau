@@ -1,6 +1,6 @@
 # Hostel Atatau
 
-Versión **v1.27.1** · 21 de diciembre de 2026. El ZIP de Windows incluye `VERSION.txt` para identificar la versión instalada.
+Versión **v1.27.2** · 21 de diciembre de 2026. El ZIP de Windows incluye `VERSION.txt` para identificar la versión instalada.
 
 Sistema web local para recepción. **Primera base funcional**, con React + TypeScript + Vite en `frontend/` y Node.js + Express + SQLite en `backend/`. Los datos se guardan en un archivo local; no se usa ningún servicio externo para operar.
 
@@ -93,6 +93,8 @@ Para generar el paquete de Windows desde el código, instala las dependencias co
 - Booking, Hostelworld y entrada directa disponibles. Agregar/inhabilitar plataformas conserva el historial. Son etiquetas de origen: **no hay sincronización con plataformas externas**.
 - Tres roles con permisos verificados en API. Sesiones de 12 horas; contraseñas con scrypt y salt. Desactivar un usuario impide nuevas peticiones con su sesión.
 - Selector visual de entrada y salida en el formulario, con resumen de noches y total del hospedaje antes de guardar.
+- Las reservas vinculadas muestran el mismo calendario de fechas. La llegada registrada queda marcada. Puedes elegir otra salida en el rango permitido o abrir **Alargar estadía** para añadir noches.
+- En **Cambiar de habitación** y en el traslado al **Separar huéspedes y cuenta**, una privada con huéspedes alojados puede aparecer como **Compartir con** si tiene plazas suficientes todas las noches solicitadas. Cada grupo mantiene su reserva y hoja. Las altas nuevas siguen reservando la privada completa. La migración 031 agrega el vínculo del traslado compartido. Respalda la carpeta de datos con Atatau cerrado antes de instalar.
 - Talonario editable en **Configuración → Tarifas sugeridas → Talonario**, por habitación, PAX y desayuno. Para reservas nuevas se sugiere la tarifa específica del canal, luego la del talonario y finalmente la base de la habitación, según disponibilidad. Recepción puede escribir el importe acordado por noche para todo el grupo. El talonario empieza vacío para cargar importes verificados.
 - Hojas de consumo conjuntas o individuales con hospedaje por noche, cargos de servicios, abonos parciales, saldo y registro del medio de pago y del usuario. Los importes individuales reparten la tarifa del grupo de forma que la suma sea exacta.
 - Las reservas pendientes se muestran con borde discontinuo y fondo transparente. Al terminar el día de llegada en Bolivia, Atatau marca como **No show** las reservas pendientes o confirmadas sin entrada registrada. Libera todas sus noches, habitaciones y camas. Puedes consultar la reserva y la hora del registro en **Reservas → No show**. Los abonos y las hojas se conservan.
