@@ -9,6 +9,7 @@ import { cents, money, foreignPaymentMethods, paymentMethods, lodgingPaymentMeth
 import { ForeignPayment, foreignFields } from "../../components/ForeignPayment";
 import { CardCharge } from "../../components/CardCharge";
 import { lodgingTotal, normalRoomRate, occupiedUnits, paxOn } from "../../lib/lodging";
+import { guestUnits, privateMembers, roomNight } from "../../lib/privateRooms";
 import { GroupRooms } from "./GroupRooms";
 import { AddGuest } from "./AddGuest";
 import { DocumentScanner } from "./DocumentScanner";
@@ -400,11 +401,10 @@ export function ReservationForm({
   if (r && (r.partial_stays.length || r.private_shares.length)) {
     const outgoing = r.partial_stays.filter((split) => split.source_id === r.id);
     const separate = new Set(outgoing.filter((split) => split.day <= today()).flatMap((split) => split.guest_ids));
-    const incoming = r.partial_stays.find((split) => split.child_id === r.id);
-    const privateShare = r.private_shares.find((share) => share.reservation_id === r.id)?.unit_id ?? incoming?.shared_unit_id;
-    const roomUnits = privateShare ? [privateShare] :
-      [...new Set(r.occupancy.filter((span) => span.starts_on < r.check_out && span.ends_on >= r.check_out).map((span) => span.unit_id))];
-    const rooms = data.rooms.filter((room) => room.units.some((unit) => roomUnits.includes(unit.id)));
+    const roomUnits = guestUnits(r, addDays(r.check_out, -1));
+    const rooms = data.rooms.filter((room) => room.units.some((unit) => roomUnits.has(unit.id)));
+    const current = r.private_stays.filter((s) => s.starts_on <= today() && today() < s.ends_on)
+      .map((s) => roomNight(privateMembers(data.reservations, s.room_id), today()));
     if (extendingLinked) return <ExtendStay reservation={r} rooms={rooms} reopening={r.status === "checked_out"}
       onClose={() => setExtendingLinked(false)} onSaved={async () => { await onSaved(); onClose(); }} />;
     return <Modal title={`Reserva #${r.id} · ${statusNames[r.status]}`} onClose={onClose}>
@@ -412,7 +412,11 @@ export function ReservationForm({
         <ErrorBox message={error} />
         {!saved && <>
           <label>Titular de la reserva<input name="guest_name" defaultValue={r.guest_name} maxLength={100} required /></label>
-          <p>{rooms.map((room) => room.name).join(" · ")} · {paxOn(r, today())} PAX</p>
+          <p>{rooms.map((room) => room.name).join(" · ")} · {paxOn(r, today())} PAX en esta reserva</p>
+          {current.filter((night) => night.present.length > 1).map((night) =>
+            <p className="form-note" key={night.present[0].stay.room_id}>
+              {data.rooms.find((room) => room.id === night.present[0].stay.room_id)?.name} · {night.pax} PAX en total hoy · {night.names}
+            </p>)}
           <StayDates start={r.check_in} end={end} fixedStart minEnd={today()} maxEnd={r.check_out}
             readOnly={r.status !== "in_house"} onChange={(_, nextEnd) => setEnd(nextEnd)} />
           <p className="form-note">Puedes acortar la salida si las noches que se quitan no tienen abonos ni cambios registrados. Usa Alargar estadía para añadir noches.</p>

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { lazy, Suspense, useCallback, useEffect, useState, type FormEvent } from "react";
 import {
   api,
   addDays,
@@ -22,12 +22,15 @@ import { Notes } from "./modules/notes/Notes";
 import { Settings } from "./modules/settings/Settings";
 import { Audit } from "./modules/settings/Audit";
 import { Folios } from "./modules/folios/Folios";
-import { FolioSheet } from "./modules/folios/FolioSheet";
+import { RoomAccounts } from "./modules/folios/RoomAccounts";
+import { guestUnits, type RoomDate } from "./lib/privateRooms";
 import { GuestSearch } from "./modules/reservations/GuestSearch";
 import { Cash } from "./modules/cash/Cash";
 import { Shifts } from "./modules/cash/Shifts";
 import { Pop } from "./modules/pop/Pop";
 import { Breakfast } from "./modules/reservations/Breakfast";
+
+const FolioSheet = lazy(() => import("./modules/folios/FolioSheet").then((module) => ({ default: module.FolioSheet })));
 
 const sections = [
   { title: "Recepción", pages: [
@@ -200,6 +203,7 @@ export default function App() {
     [error, setError] = useState("");
   const [cashHeading, setCashHeading] = useState<HTMLDivElement | null>(null);
   const [selectedFolio, setSelectedFolio] = useState<Folio | null>(null);
+  const [roomDate, setRoomDate] = useState<RoomDate | null>(null);
   const [folioReservation, setFolioReservation] = useState<Reservation | null>(null);
   const [summary, setSummary] = useState<"pax" | "free" | "arrivals" | "departures" | null>(null);
   const [calendarExpanded, setCalendarExpanded] = useState(false);
@@ -311,6 +315,7 @@ export default function App() {
       setPage("calendar");
       setEditor(null);
       setSelectedFolio(null);
+      setRoomDate(null);
       setFolioReservation(null);
       setSummary(null);
       setExtending(null);
@@ -339,7 +344,9 @@ export default function App() {
       (r) => holdsRooms(r) && r.check_in <= day && r.check_out > day,
     );
   const units = data.rooms.filter((r) => r.active).flatMap((r) => r.units.filter((unit) => unit.active)),
-    occupied = new Set(active.flatMap((r) => occupiedUnits(r, day, addDays(day, 1))));
+    occupied = new Set(data.reservations.flatMap((r) => occupiedUnits(r, day, addDays(day, 1))));
+  const accountRoom = roomDate && data.rooms.find((room) => room.id === roomDate.roomId);
+  const extensionUnits = extending && guestUnits(extending, addDays(extending.check_out, -1));
   const capacity = data.rooms
     .filter((r) => r.active)
     .reduce((sum, r) => sum + r.capacity, 0);
@@ -426,6 +433,7 @@ export default function App() {
             {section.title} <Icon name="chevron" size={13} /> <strong>{title}</strong>
           </div>
           <GuestSearch data={data}
+            onRoom={setRoomDate}
             onReservation={(reservation) => setEditor({ reservation })}
             onFolio={setSelectedFolio}
           />
@@ -501,13 +509,14 @@ export default function App() {
                 onEdit={(reservation) => setEditor({ reservation })}
                 onExtend={setExtending}
                 onFolio={openReservationFolios}
+                onRoom={setRoomDate}
                 onMove={move}
                 onRooms={() => setPage("rooms")}
               />
             </>
           )}
           {page === "rooms" && (
-            <Rooms data={data} user={user} onSaved={onSaved} />
+            <Rooms data={data} user={user} onSaved={onSaved} onRoom={setRoomDate} />
           )}
           <div hidden={page !== "notes"} key={user.id}>
             <Notes data={data} user={user} onSaved={onSaved} active={page === "notes"} />
@@ -524,7 +533,7 @@ export default function App() {
             <Settings data={data} user={user} onSaved={onSaved} onUserChanged={setUser} onPasswordChanged={logout} />
           )}
           {page === "folios" && (
-            <Folios data={data} onOpen={setSelectedFolio} />
+            <Folios data={data} onOpen={setSelectedFolio} onRoom={setRoomDate} />
           )}
           {page === "reservations" && <ReservationList reservations={data.reservations} rooms={data.rooms}
             day={day} onEdit={(reservation) => setEditor({ reservation })} />}
@@ -551,13 +560,10 @@ export default function App() {
         ) : <p>No hay plazas disponibles para esta noche.</p> : summaryReservations.length ? (
           <div className="agenda-list summary-reservations">
             {summaryReservations.map((reservation) => {
+              const relevantDay = day === reservation.check_out ? addDays(day, -1) : day;
+              const assigned = guestUnits(reservation, relevantDay);
               const places = data.rooms.flatMap((room) => {
-                const relevantDay = day === reservation.check_out ? addDays(day, -1) : day;
-                const assigned = occupiedUnits(reservation, relevantDay, addDays(relevantDay, 1));
-                const sharedUnit = reservation.private_shares.find((share) => share.reservation_id === reservation.id && share.day <= relevantDay)?.unit_id
-                  ?? reservation.partial_stays.find((split) => split.child_id === reservation.id)?.shared_unit_id;
-                if (sharedUnit) assigned.push(sharedUnit);
-                const units = room.units.filter((unit) => assigned.includes(unit.id));
+                const units = room.units.filter((unit) => assigned.has(unit.id));
                 return units.length ? [room.type === "dorm"
                   ? `${room.name} (${units.map((unit) => unit.label).join(", ")})` : room.name] : [];
               });
@@ -596,13 +602,22 @@ export default function App() {
         </div>
       </Modal>}
       {selectedFolio && (
-        <FolioSheet
-          folio={selectedFolio}
-          data={data}
-          onClose={() => setSelectedFolio(null)}
-          onSaved={onSaved}
-        />
+        <Suspense fallback={<Modal title="Abriendo hoja de consumo…" onClose={() => setSelectedFolio(null)}><p role="status">Cargando…</p></Modal>}>
+          <FolioSheet
+            key={selectedFolio.id}
+            onRoom={setRoomDate}
+            folio={selectedFolio}
+            data={data}
+            onClose={() => setSelectedFolio(null)}
+            onSaved={onSaved}
+          />
+        </Suspense>
       )}
+      {roomDate && accountRoom && <RoomAccounts data={data} room={accountRoom} day={roomDate.day}
+        onClose={() => setRoomDate(null)} onOpen={(folio) => {
+          setRoomDate(null);
+          setSelectedFolio(folio);
+        }} />}
       {editor && (
         <ReservationForm
           data={data}
@@ -621,9 +636,7 @@ export default function App() {
       )}
       {extending && <ExtendStay
         reservation={extending}
-        rooms={data.rooms.filter((room) => room.units.some((unit) => (extending.moves.length
-          ? extending.moves.filter((move) => move.day === extending.moves.at(-1)?.day).map((move) => move.unit_id)
-          : extending.unit_ids).includes(unit.id)))}
+        rooms={data.rooms.filter((room) => room.units.some((unit) => extensionUnits?.has(unit.id)))}
         onMove={canMoveStay(extending) ? () => {
           setExtending(null);
           setMoving({ reservation: extending, extend: true });

@@ -110,10 +110,43 @@ test("una privada para cuatro con dos huéspedes admite un traslado de dos, con 
     const current = (await send("/folios")).body.find((f) => f.reservation_id === moving);
     assert.equal(current.id, oldInvoice.id);
     assert.equal(current.room_id, room.id);
+    const reservations = (await send("/reservations")).body;
+    const pax = (night) => reservations.flatMap((r) => r.private_stays)
+      .filter((s) => s.room_id === room.id && s.starts_on <= night && s.ends_on > night)
+      .reduce((n, s) => n + s.pax, 0);
+    assert.deepEqual([pax(date(-1)), pax(day), pax(date(1)), pax(date(2))], [2, 4, 4, 0]);
+    const guest = reservations.find((r) => r.id === moving);
+    assert.equal(guest.private_stays[0].shared, true);
+    assert.equal(guest.folio_balances[current.id], 60000);
+    assert.equal(guest.occupancy.some((s) => s.unit_id === room.units[0].id), false);
     const breakfasts = (await send(`/reservations/breakfast?day=${date(1)}`)).body;
     assert.equal(breakfasts.filter((entry) => entry.room_name === room.name).length, 4);
     assert.equal((await send("/reservations", { ...stay, pax: 1, unit_ids: [room.units[0].id] })).status, 409);
     assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
+  }));
+
+test("compartir conserva los saldos de cada hoja individual y el consumo solo se debe en su cuenta", () =>
+  reception(async ({ send, room, dorm, day, date, stay }) => {
+    const owner = (await send("/reservations", { ...stay, pax: 2, folio_mode: "individual",
+      unit_ids: [room.units[0].id] })).body.id;
+    const guest = (await send("/reservations", { ...stay, guest_name: "Sofía", pax: 1,
+      nightly_cents: 0, unit_ids: [dorm.units[0].id] })).body.id;
+    const moved = await send(`/reservations/${guest}/move`, { day, share_with_reservation_id: owner,
+      unit_ids: [room.units[0].id], check_out: date(2), expected_check_out: date(2), expected_last_move: null });
+    assert.equal(moved.status, 200, moved.body.error);
+    const invoices = (await send("/folios")).body.filter((f) => f.room_id === room.id);
+    const [a, b] = invoices.filter((f) => f.reservation_id === owner);
+    const c = invoices.find((f) => f.reservation_id === guest);
+    const payment = await send(`/folios/${a.id}/stay-payments`, { scope: "folio", day, method: "QR",
+      full_stay: true, amount_cents: 30000, expected_balance_cents: 30000 });
+    assert.equal(payment.status, 201, payment.body.error);
+    const charge = await send(`/folios/${c.id}/services`, { day, service: "Agua", detail: "Una botella", total_cents: 800 });
+    assert.equal(charge.status, 201, charge.body.error);
+    const records = (await send("/reservations")).body;
+    assert.deepEqual(records.find((r) => r.id === owner).folio_balances, { [a.id]: 0, [b.id]: 30000 });
+    assert.deepEqual(records.find((r) => r.id === guest).folio_balances, { [c.id]: 800 });
+    assert.equal(records.flatMap((r) => r.private_stays).filter((s) => s.starts_on <= day && day < s.ends_on)
+      .reduce((pax, stay) => pax + stay.pax, 0), 3);
   }));
 
 test("el traslado parcial a una privada ocupada valida las plazas de todas las noches", () =>
@@ -138,6 +171,10 @@ test("el traslado parcial a una privada ocupada valida las plazas de todas las n
     const present = db.prepare("SELECT unit_id FROM reservation_occupancy WHERE reservation_id=? AND starts_on<=? AND ends_on>?").all(source, day, day);
     assert.deepEqual(present.map(({ unit_id }) => unit_id), dorm.units.slice(0, 2).map(({ id }) => id));
     assert.equal((await send("/folios")).body.find((invoice) => invoice.reservation_id === moved.body.id).room_id, room.id);
+    const presentInRoom = (await send("/reservations")).body.flatMap((r) =>
+      r.private_stays.filter((s) => s.room_id === room.id && s.starts_on <= day && day < s.ends_on)
+        .map((s) => [r.guest_name, s.pax, s.shared]));
+    assert.deepEqual(presentInRoom, [["Amigas", 2, false], ["Con sus amigas", 2, true]]);
   }));
 
 for (const type of ["dorm", "private"]) {
@@ -235,8 +272,12 @@ test("la extensión de una cuenta que comparte una privada respeta los cruces y 
     const occupancy = db.prepare("SELECT reservation_id,ends_on FROM reservation_occupancy WHERE unit_id=? AND starts_on<=? AND ends_on>?")
       .all(room.units[0].id, date(3), date(3)).filter((row) => row.reservation_id === id);
     assert.equal(occupancy[0].ends_on, date(4));
-    const childReservation = (await send("/reservations")).body.find((row) => row.id === child.id);
+    const saved = (await send("/reservations")).body;
+    const childReservation = saved.find((row) => row.id === child.id);
     assert.equal(childReservation.check_out, date(4));
+    assert.deepEqual(saved.find((row) => row.id === id).private_stays.map((s) => [s.starts_on, s.ends_on, s.pax]),
+      [[date(-1), day, 2], [day, date(2), 1]]);
+    assert.deepEqual(childReservation.private_stays.map((s) => [s.starts_on, s.ends_on, s.pax]), [[day, date(4), 1]]);
     const attempt = await send("/reservations", conflict);
     assert.equal(attempt.status, 409, attempt.body.error);
     const breakfasts = (await send(`/reservations/breakfast?day=${date(4)}`)).body;

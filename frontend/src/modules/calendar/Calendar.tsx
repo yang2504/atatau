@@ -11,6 +11,32 @@ import { Icon, Empty } from "../../components/UI";
 import { reservationStaff } from "../reservations/ReservationStaff";
 import { nameMatches } from "../../lib/guestSearch";
 import { holdsRooms, occupiedUnits, paxOn } from "../../lib/lodging";
+import { privateMembers, roomNight, type OpenRoom } from "../../lib/privateRooms";
+
+type Night = ReturnType<typeof roomNight>;
+type Block = {
+  r: Reservation;
+  span: Pick<Reservation["occupancy"][number], "starts_on" | "ends_on" | "original_unit_id" | "guest_id">;
+  night?: Night;
+};
+
+// Una sola barra por privada. Cortarla cuando cambia el conjunto de cuentas
+// evita que un traslado de mañana aparezca como parte de la noche de hoy.
+function privateBlocks(nights: Night[]) {
+  const blocks: Block[] = [];
+  for (const night of nights) {
+    if (!night.present.length) continue;
+    const { reservation, stay } = night.present[0];
+    const previous = blocks.at(-1);
+    if (previous?.night && previous.night.present.length === night.present.length &&
+      previous.night.present.every((member, i) => member.stay === night.present[i].stay)) continue;
+    if (previous && previous.span.ends_on > night.day) previous.span.ends_on = night.day;
+    const end = night.present.reduce((until, m) => m.stay.ends_on < until ? m.stay.ends_on : until, stay.ends_on);
+    blocks.push({ r: reservation, night, span: { starts_on: night.day, ends_on: end,
+      original_unit_id: stay.unit_id, guest_id: null } });
+  }
+  return blocks;
+}
 
 export function Calendar({
   data,
@@ -21,6 +47,7 @@ export function Calendar({
   onEdit,
   onExtend,
   onFolio,
+  onRoom,
   onMove,
   onRooms,
 }: {
@@ -32,6 +59,7 @@ export function Calendar({
   onEdit: (r: Reservation) => void;
   onExtend: (r: Reservation) => void;
   onFolio: (r: Reservation, roomId?: number) => void;
+  onRoom: OpenRoom;
   onMove: (r: Reservation, unit: number, date: string) => Promise<void>;
   onRooms: () => void;
 }) {
@@ -132,7 +160,7 @@ export function Calendar({
       </div>
       <div className="calendar-guide">
         {rooms.length > 0 && <p className="availability-guide">
-          Cada fila de dormitorio es una cama. El contador indica camas libres / total por día.
+          Privadas · PAX por noche. Dormitorios · camas libres / total por día.
         </p>}
         <button type="button" className="button secondary compact calendar-expand"
           aria-label={expanded ? "Mostrar resumen" : "Ampliar calendario"}
@@ -187,7 +215,10 @@ export function Calendar({
                   </div>
                 ))}
               </div>
-              {rooms.map((room) => (
+              {rooms.map((room) => {
+                const members = room.type === "private" ? privateMembers(data.reservations, room.id) : [];
+                const nights = room.type === "private" ? days.map((day) => roomNight(members, day)) : [];
+                return (
                 <div key={room.id} className={`room-group room-${room.type}`}>
                   <div className="room-header">
                     <div>
@@ -205,13 +236,13 @@ export function Calendar({
                         room.type === "private"
                           ? free
                             ? "Libre"
-                            : "Ocupada"
+                            : nights[index].pax ? `${nights[index].pax} PAX` : "Ocupada"
                           : `${free} de ${room.capacity} camas libres`;
                       return (
                         <span
                           key={day}
                           className={`room-day ${day === currentDay ? "is-today" : ""}`}
-                          title={`${room.name} · ${shortDate(day)} · ${label}`}
+                          title={`${room.name} · ${shortDate(day)} · ${label} ${nights[index]?.names ?? ""}`}
                         >
                           <span className="availability-sr">
                             {shortDate(day)} · {label}
@@ -293,13 +324,16 @@ export function Calendar({
                           />
                         );
                       })}
-                      {data.reservations
+                      {(room.type === "private" ? privateBlocks(nights) : data.reservations
                         .flatMap((r) => !holdsRooms(r) ? [] : r.occupancy
                           .filter((span) => span.unit_id === unit.id && span.starts_on < end && span.ends_on > start)
                           .filter((span, index, all) => all.findIndex((other) => other.starts_on <= span.starts_on &&
                             other.ends_on >= span.ends_on) === index)
-                          .map((span) => ({ r, span })))
-                        .map(({ r, span }) => {
+                          .map((span) => ({ r, span }))))
+                        .map(({ r, span, night }: Block) => {
+                          const combined = night && night.present.length > 1;
+                          const accounts = night?.present.map((m) => m.reservation) ?? [r];
+                          const accountDay = span.starts_on <= currentDay && currentDay < span.ends_on ? currentDay : span.starts_on;
                           const stateLabel = statusNames[r.status];
                           const left = Math.max(
                               0,
@@ -310,8 +344,9 @@ export function Calendar({
                               daysBetween(start, span.ends_on),
                             );
                           const visibleNights = days.slice(left, right);
-                          const compact = range === 21 && visibleNights.length <= 2;
-                          const paymentStatus = (day: string) => {
+                          const compact = (range === 21 && visibleNights.length <= 2) ||
+                            (range === 14 && !!night && visibleNights.length === 1);
+                          const nightStatus = (r: Reservation, day: string) => {
                             const added = r.added_guests.filter((guest) => guest.joined_on <= day);
                             const base = r.night_rates[day] ?? r.nightly_cents;
                             const rate = base === null && !added.length ? null
@@ -324,20 +359,28 @@ export function Calendar({
                                   ? "Pagada"
                                   : "Con saldo";
                           };
+                          const paymentStatus = (day: string) => {
+                            const states = accounts.map((account) => nightStatus(account, day));
+                            return states.includes("Con saldo") ? "Con saldo" : states.includes("Pagada") ? "Pagada" : states[0];
+                          };
                           const moved = r.moves.length > 0;
                           const linked = r.partial_stays.length > 0 || r.private_shares.length > 0;
-                          const lastUnit = linked ? r.occupancy.find((item) => item.starts_on < r.check_out && item.ends_on >= r.check_out)?.original_unit_id
+                          const lastUnit = night && linked ? unit.id : linked ? r.occupancy.find((item) => item.starts_on < r.check_out && item.ends_on >= r.check_out)?.original_unit_id
                             : moved ? r.moves.find((move) => move.day === r.moves.at(-1)?.day)?.unit_id : r.unit_ids[0];
                           const extendable = unit.active && !span.guest_id && lastUnit === span.original_unit_id &&
                             span.starts_on < r.check_out && span.ends_on >= r.check_out && r.status !== "checked_out";
                           const place = r.room_assignments.find((item) => item.room_id === room.id);
                           const extra = r.added_guests.find((guest) => guest.id === span.guest_id);
-                          const roomPax = linked ? paxOn(r, visibleNights[0]) : (place?.pax ?? r.pax) +
-                            r.added_guests.filter((guest) => room.units.some((item) => item.id === guest.unit_id) && guest.joined_on < end).length;
-                          const canOpenFolio = (linked || moved || !!extra ||
+                          const roomPax = night?.pax ?? (linked ? paxOn(r, visibleNights[0]) : (place?.pax ?? r.pax) +
+                            r.added_guests.filter((guest) => room.units.some((item) => item.id === guest.unit_id) && guest.joined_on < end).length);
+                          const name = night?.names ?? extra?.name ?? r.guest_name;
+                          const shortName = combined && visibleNights.length <= 3
+                            ? accounts.map((account) => account.guest_name.split(/\s+/)[0]).join(" · ") : name;
+                          const canOpenFolio = combined || (linked || moved || !!extra ||
                             (place?.unit_ids[0] ?? r.unit_ids[0]) === span.original_unit_id) && hasFolio.has(r.id);
                           const roomFolio = r.room_folios.find((folio) => folio.room_id === room.id);
-                          const hasDebt = (roomFolio?.balance_cents ?? r.folio_balance_cents) > 0;
+                          const hasDebt = accounts.some((account) =>
+                            (account.room_folios.find((f) => f.room_id === room.id)?.balance_cents ?? account.folio_balance_cents) > 0);
                           const staff = reservationStaff(r);
                           const responsible = staff[r.status === "checked_out" ? 2 : r.status === "in_house" ? 1 : 0];
                           const initials = responsible.name?.split(/\s+/).slice(0, 2)
@@ -346,7 +389,7 @@ export function Calendar({
                             .map(({ label, name }) => `${label}: ${name}`).join(" · ");
                           const colors = visibleNights.map((day) => {
                             const status = paymentStatus(day);
-                            return r.camilo ? "#ed6bc8" : status === "Pagada"
+                            return accounts.every((account) => account.camilo) ? "#ed6bc8" : status === "Pagada"
                               ? "#f6ac69"
                               : status === "Con saldo"
                                 ? "#ffdf78"
@@ -381,20 +424,18 @@ export function Calendar({
                                 );
                                 e.dataTransfer.effectAllowed = "move";
                               }}
-                              aria-label={`${extra?.name ?? r.guest_name} · ${stateLabel} · ${roomPax} PAX${place ? ` · Grupo #${r.id}` : ""}${staffDetail ? ` · ${staffDetail}` : ""}`}
-                              title={`${extra?.name ?? r.guest_name} · ${stateLabel} · ${roomPax} PAX${place ? ` en ${room.name} · Grupo #${r.id} de ${r.pax} personas` : ""}\n${staffDetail}\n${visibleNights.map((day) => `${shortDate(day)}: ${paymentStatus(day)}`).join("\n")}`}
+                              aria-label={`${name} · ${stateLabel} · ${roomPax} PAX${place ? ` · Grupo #${r.id}` : ""}${staffDetail ? ` · ${staffDetail}` : ""}`}
+                              title={`${name} · ${stateLabel} · ${roomPax} PAX${place ? ` en ${room.name} · Grupo #${r.id} de ${r.pax} personas` : ""}\n${staffDetail}\n${visibleNights.map((day) => `${shortDate(day)}: ${paymentStatus(day)}`).join("\n")}`}
                             >
                               <span className="reservation-avatar">
                                 <Icon name={place || (room.type === "private" && roomPax > 1) ? "users" : "person"} size={15} />
                               </span>
                               <span>
-                                <strong>{extra?.name ?? r.guest_name}</strong>
+                                <strong>{shortName}</strong>
                                 <small>
-                                  {!!r.camilo && <span>A/C CAMILO · </span>}
+                                  {accounts.every((account) => account.camilo) && <span>A/C CAMILO · </span>}
                                   {r.status === "pending" && <span className="reservation-pending-label">Pend. </span>}
-                                  {r.private_shares.some((share) => share.owner_id === r.id && share.unit_id === unit.id &&
-                                    share.day < end && data.reservations.some((guest) => guest.id === share.reservation_id && guest.check_out > start)) &&
-                                      <span>Compartida · </span>}
+                                  {combined && <span>Compartida · </span>}
                                   {moved && <span>{span.ends_on === r.check_out ? "Traslado · " : "Anterior · "}</span>}
                                   {extra ? <span>Incorporación · </span> : place && <span>Grupo · </span>}
                                   {initials ? <span className="reservation-initials">{responsible.code}·{initials}</span>
@@ -405,8 +446,9 @@ export function Calendar({
                             {(extendable || canOpenFolio) && <div className="reservation-actions" style={{ gridColumn: right + 1 }}>
                               {canOpenFolio && <button type="button"
                                 className={hasDebt ? "folio-has-debt" : undefined}
-                                aria-label={`Abrir hoja de consumo de ${roomFolio ? room.name : r.guest_name}${hasDebt ? " · Con saldo pendiente" : ""}`}
-                                title={hasDebt ? "Hoja con saldo pendiente" : "Hojas de consumo"} onClick={() => onFolio(r, roomFolio?.room_id)}><Icon name="receipt" size={14} /></button>}
+                                aria-label={`${combined ? "Abrir hojas de consumo" : "Abrir hoja de consumo"} de ${combined || roomFolio ? room.name : r.guest_name}${hasDebt ? " · Con saldo pendiente" : ""}`}
+                                title={hasDebt ? "Hoja con saldo pendiente" : "Hojas de consumo"} onClick={() => combined
+                                  ? onRoom({ roomId: room.id, day: accountDay }) : onFolio(r, roomFolio?.room_id)}><Icon name="receipt" size={14} /></button>}
                               {extendable && <button type="button"
                                 aria-label={`Alargar estadía de ${r.guest_name}`}
                                 title="Alargar estadía" onClick={() => onExtend(r)}><Icon name="plus" size={14} /></button>}
@@ -417,7 +459,8 @@ export function Calendar({
                     </div>
                   ))}
                 </div>
-              ))}
+              );
+              })}
             </div>
           </div>
         </>

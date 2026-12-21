@@ -178,7 +178,43 @@ function validateExtraRates(extras, start, end, base, rates) {
   }
 }
 
+// La unidad física queda bloqueada por la anfitriona hasta la última salida.
+// Para mostrar personas y cuentas cada reserva aporta solo sus propias noches.
+function privateStays(reservation, privateRooms, shared) {
+  const { id, occupancy, check_out, room_assignments, partial_stays, added_guests } = reservation;
+  const spans = occupancy.filter((s) => !s.guest_id && privateRooms.has(s.unit_id));
+  if (shared) spans.push({ ...shared, ends_on: check_out });
+  return spans.flatMap(({ unit_id, starts_on, ends_on }) => {
+    const room_id = privateRooms.get(unit_id);
+    const end = ends_on < check_out ? ends_on : check_out;
+    const base = room_assignments.find((a) => a.room_id === room_id)?.pax ?? reservation.pax;
+    const changes = new Map();
+    for (const guest of added_guests.filter((g) => g.unit_id === unit_id))
+      changes.set(guest.joined_on, (changes.get(guest.joined_on) ?? 0) + 1);
+    for (const split of partial_stays.filter((s) => s.source_id === id))
+      changes.set(split.day, (changes.get(split.day) ?? 0) - split.guest_ids.length);
+    const stays = [];
+    let start = starts_on, pax = base;
+    const append = (until) => {
+      if (start < until) stays.push({ room_id, unit_id, starts_on: start, ends_on: until, pax,
+        shared: shared?.unit_id === unit_id && shared.starts_on <= start });
+    };
+    for (const day of [...changes.keys()].sort()) {
+      if (day >= end) break;
+      append(day);
+      if (day > start) start = day;
+      pax += changes.get(day);
+    }
+    append(end);
+    return stays;
+  });
+}
+
 export function listReservations(db, full = 1) {
+  const privateRooms = new Map(db.prepare(`SELECT u.id,u.room_id FROM units u JOIN rooms r ON r.id=u.room_id
+    WHERE r.type='private'`).all().map((u) => [u.id, u.room_id]));
+  const shared = new Map(db.prepare("SELECT child_id,unit_id,starts_on FROM reservation_shared_room_owner")
+    .all().map((row) => [row.child_id, row]));
   return db
     .prepare(
       `SELECT r.*,p.name AS platform_name,
@@ -220,7 +256,7 @@ export function listReservations(db, full = 1) {
     .all(full)
     .map(({ creator_role, check_in_role, check_out_role, ...r }) => {
       const rates = nightRates(db, r.id);
-      return {
+      const reservation = {
       ...r,
       created_by: !full && creator_role === "superadmin" ? null : r.created_by,
       created_by_name: !full && creator_role === "superadmin" ? "Atatau" : r.created_by_name,
@@ -247,6 +283,7 @@ export function listReservations(db, full = 1) {
         )
         .all(r.id),
       };
+      return { ...reservation, private_stays: privateStays(reservation, privateRooms, shared.get(r.id)) };
     });
 }
 

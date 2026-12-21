@@ -1,6 +1,8 @@
 import { useState } from "react";
 import { Icon } from "../../components/UI";
-import { shortDate } from "../../lib/api";
+import { shortDate, today } from "../../lib/api";
+import type { OpenRoom } from "../../lib/privateRooms";
+import { RoomLink } from "../folios/RoomAccounts";
 import {
   folioMatches,
   nameMatches,
@@ -12,10 +14,12 @@ export function GuestSearch({
   data,
   onReservation,
   onFolio,
+  onRoom,
 }: {
   data: Data;
   onReservation: (reservation: Reservation) => void;
   onFolio: (folio: Folio) => void;
+  onRoom: OpenRoom;
 }) {
   const [query, setQuery] = useState("");
   const [open, setOpen] = useState(false);
@@ -24,6 +28,10 @@ export function GuestSearch({
     setQuery("");
     work();
   }
+  const day = today();
+  const rooms = query.trim() ? data.rooms.filter((room) => room.type === "private" &&
+    nameMatches(query, room.name) && data.reservations.some((r) => r.status === "in_house" &&
+      r.private_stays.some((s) => s.room_id === room.id && s.starts_on <= day && day < s.ends_on))) : [];
   const reservations = query.trim()
     ? data.reservations.filter((reservation) =>
         reservationMatches(query, reservation),
@@ -51,9 +59,9 @@ export function GuestSearch({
         <label className="guest-search-field">
           <Icon name="search" />
           <input
-            aria-label="Buscar huésped por nombre o apellido"
+            aria-label="Buscar huésped por nombre o apellido o buscar habitación"
             type="search"
-            placeholder="Buscar huésped…"
+            placeholder="Huésped o habitación…"
             value={query}
             onFocus={() => setOpen(true)}
             onClick={() => setOpen(true)}
@@ -66,11 +74,14 @@ export function GuestSearch({
       {open && <div className="panel form-stack guest-search-popover">
         <p className="muted" role="status">
           {query.trim()
-            ? reservations.length + folios.length
-              ? `${reservations.length} reservas · ${folios.length} hojas de consumo`
-              : "No se encontraron huéspedes con ese nombre."
-            : "Busca al titular o a un acompañante para abrir su reserva o su hoja de consumo."}
+            ? rooms.length + reservations.length + folios.length
+              ? [rooms.length ? `Privadas ocupadas · ${rooms.length}` : "", reservations.length ? `Reservas · ${reservations.length}` : "",
+                folios.length ? `Hojas · ${folios.length}` : ""].filter(Boolean).join("  |  ")
+              : "No se encontraron huéspedes ni privadas ocupadas."
+            : "Busca por huésped o por el nombre o número de una privada ocupada hoy."}
         </p>
+        {rooms.map((room) => <RoomLink key={room.id} data={data} room={room} day={day}
+          onRoom={(date) => select(() => onRoom(date))} />)}
         {reservations.length > 0 && (
           <section>
             <h3>Reservas</h3>

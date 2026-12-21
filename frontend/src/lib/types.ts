@@ -65,6 +65,7 @@ export type Reservation = {
   lodging_adjustment_cents: number;
   camilo: number;
   folio_balance_cents: number;
+  folio_balances: Record<number, number>;
   folio_mode: "shared" | "individual";
   group_folio_by_room: number;
   room_folios: { id: number; room_id: number; pax: number; nightly_cents: number; balance_cents: number }[];
@@ -78,6 +79,7 @@ export type Reservation = {
   room_assignments: RoomAssignment[];
   partial_stays: { source_id: number; child_id: number; day: string; shared_unit_id: number | null; guest_ids: number[] }[];
   private_shares: { reservation_id: number; owner_id: number; unit_id: number; day: string }[];
+  private_stays: { room_id: number; unit_id: number; starts_on: string; ends_on: string; pax: number; shared: boolean }[];
   added_guests: { id: number; name: string; joined_on: string; unit_id: number; nightly_cents: number }[];
   moves: { day: string; unit_id: number }[];
   occupancy: { unit_id: number; starts_on: string; ends_on: string; slot: string; original_unit_id: number; guest_id: number | null }[];

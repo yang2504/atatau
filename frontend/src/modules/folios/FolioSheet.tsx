@@ -2,7 +2,9 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { ErrorBox, Icon, Modal } from "../../components/UI";
 import { addDays, api, daysBetween, shortDate, statusNames, today } from "../../lib/api";
 import { cents, money, foreignPaymentMethods, paymentMethods, lodgingPaymentMethods } from "../../lib/money";
-import { paxOn } from "../../lib/lodging";
+import { holdsRooms, paxOn } from "../../lib/lodging";
+import { folioLocations, type OpenRoom } from "../../lib/privateRooms";
+import { RoomLink } from "./RoomAccounts";
 import { ForeignPayment, foreignFields } from "../../components/ForeignPayment";
 import { CardCharge } from "../../components/CardCharge";
 import { ReservationStaff } from "../reservations/ReservationStaff";
@@ -20,11 +22,13 @@ export function FolioSheet({
   data,
   onClose,
   onSaved,
+  onRoom,
 }: {
   folio: Folio;
   data: Data;
   onClose: () => void;
   onSaved: () => Promise<void>;
+  onRoom: OpenRoom;
 }) {
   const [details, setDetails] = useState<FolioDetails | null>(null);
   const entries = details?.entries;
@@ -57,15 +61,14 @@ export function FolioSheet({
     (r) => r.id === folio.reservation_id,
   );
   const linked = reservation?.partial_stays ?? [];
-  const locations = data.rooms.flatMap((room) => {
-    if (folio.assigned_room_id !== null && room.id !== folio.assigned_room_id) return [];
-    const units = room.units.filter((unit) => reservation?.occupancy.some((span) => span.unit_id === unit.id &&
-      (!folio.extra_unit_id || span.guest_id === folio.guest_id)));
-    if (!units.length) return [];
+  const day = today();
+  const places = folioLocations(folio, reservation, data.rooms);
+  const locations = places.map(({ room, units }) => {
     const pax = reservation?.room_assignments.find((item) => item.room_id === room.id)?.pax;
+    const shared = reservation?.private_stays.find((s) => s.shared && s.room_id === room.id);
     const detail = room.type === "dorm" ? units.map((unit) => unit.label).join(", ")
-      : pax ? `${pax} PAX` : units[0].label;
-    return [`${room.name} · ${detail}`];
+      : shared ? `Compartida desde el ${shortDate(shared.starts_on)}` : pax ? `${pax} PAX` : units[0]?.label;
+    return [room.name, detail].filter(Boolean).join(" · ");
   });
   const addedPax = folio.guest_id === null ? reservation?.added_guests.filter((guest) => folio.assigned_room_id === null ||
     data.rooms.some((room) => room.id === folio.assigned_room_id && room.units.some((unit) => unit.id === guest.unit_id))).length ?? 0 : 0;
@@ -198,6 +201,9 @@ export function FolioSheet({
   const hasHistory = !!(details?.stay_payments.length || details?.refunds.length);
   return (
     <Modal title={`Hoja de consumo #${folio.id}`} onClose={onClose} wide className="folio-dialog">
+      {reservation && holdsRooms(reservation) && places.filter(({ room }) => reservation.private_stays.some((s) =>
+        s.room_id === room.id && s.starts_on <= day && day < s.ends_on)).map(({ room }) =>
+        <RoomLink key={room.id} data={data} room={room} day={day} onRoom={onRoom} sharedOnly disabled={busy} />)}
       <div className="folio-header">
         <div className="folio-identity">
           <span className={`tag ${folio.status}`}>{statusNames[folio.status]}</span>
@@ -205,8 +211,8 @@ export function FolioSheet({
           <p>Reserva #{folio.reservation_id} · {folio.platform_name} · {folio.assigned_room_id !== null ? "Cuenta por habitación" : folio.folio_mode === "shared" ? "Cuenta conjunta" : "Cuenta individual"}</p>
           {folio.assigned_room_id !== null && <p>Titular de la reserva · {folio.guest_name}</p>}
           <p>{locations.join(" / ") || folio.room_name || "Habitación sin asignar"}</p>
-          <p>{shortDate(arrival, true)} → {shortDate(folio.check_out, true)} · {nights} {nights === 1 ? "noche" : "noches"} · {folio.joined_on ? 1
-            : linked.length && reservation ? paxOn(reservation, today()) : (folio.room_pax ?? folio.pax) + addedPax} PAX</p>
+          <p>{shortDate(arrival, true)} → {shortDate(folio.check_out, true)} · {nights} {nights === 1 ? "noche" : "noches"} · {folio.guest_id ? 1
+            : linked.length && reservation ? paxOn(reservation, day) : (folio.room_pax ?? folio.pax) + addedPax} PAX en esta cuenta</p>
           {linked.map((split) => <p key={split.child_id}>Reserva vinculada #{split.source_id === folio.reservation_id ? split.child_id : split.source_id} · Desde el {shortDate(split.day)}</p>)}
           {folio.arrival_time && <p>Llegada prevista · {folio.arrival_time}</p>}
         </div>

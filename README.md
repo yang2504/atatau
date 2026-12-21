@@ -1,6 +1,6 @@
 # Hostel Atatau
 
-Versión **v1.27.2** · 21 de diciembre de 2026. El ZIP de Windows incluye `VERSION.txt` para identificar la versión instalada.
+Versión **v1.27.3** · 21 de diciembre de 2026. El ZIP de Windows incluye `VERSION.txt` para identificar la versión instalada.
 
 Sistema web local para recepción. **Primera base funcional**, con React + TypeScript + Vite en `frontend/` y Node.js + Express + SQLite en `backend/`. Los datos se guardan en un archivo local; no se usa ningún servicio externo para operar.
 
@@ -82,7 +82,9 @@ Para generar el paquete de Windows desde el código, instala las dependencias co
 - Las tarjetas de PAX, plazas disponibles, llegadas y salidas del inicio abren el detalle de hoy. Las llegadas incluyen reservas confirmadas y por confirmar. El icono de recibo de una reserva abre su hoja de consumo o permite elegir entre sus hojas individuales.
 - Cada reserva muestra las iniciales de quien registró su estado actual con **R** para reserva, **E** para entrada y **S** para salida. Al abrir la reserva o su hoja se ven los responsables de cada etapa. Las salidas anteriores al registro de auditoría pueden aparecer sin responsable.
 - Privadas completas y dormitorios con camas individuales. Administración puede editar el nombre y la capacidad desde **Habitaciones**, además de habilitar e inhabilitar.
-- El calendario indica las camas libres sobre el total de cada dormitorio para cada fecha. En privadas muestra si la habitación está libre u ocupada.
+- El calendario muestra las camas libres de cada dormitorio y el total de PAX por noche en cada privada. El día del traslado, los huéspedes pasan a contar en el destino. Al separar cuentas sin cambiar de cuarto, el total de personas se conserva.
+- En una privada compartida, pulsa el recibo del tramo compartido para ver los nombres, PAX y hojas de esa noche. Una hoja en rojo indica el saldo pendiente de toda su cuenta, incluidos los servicios. Pulsa **Abrir hoja** para cobrar únicamente en esa cuenta. Si queda algún saldo, el recibo sigue en rojo.
+- También puedes buscar la privada ocupada por nombre o número en la barra superior, consultar **Habitaciones** o pulsar **Ver hojas** desde la hoja de un huésped que comparte el cuarto hoy. **Hojas de consumo** conserva la búsqueda por los cuartos anteriores. En el Pub, elige el cuarto de la noche actual y verifica el nombre de la hoja antes de cargar un consumo.
 - Abre **Leyenda e instrucciones** debajo del calendario para consultar el significado de los iconos, los colores y cómo arrastrar una reserva.
 - La barra superior permanece visible al desplazarse. **Buscar huésped** muestra resultados en vivo y abre reservas u hojas de consumo. Incluye acompañantes y búsquedas sin tildes. El menú lateral agrupa las pantallas por área.
 - **Reservas** se muestra en páginas de diez. Combina la búsqueda con los filtros **En casa**, **Reservas**, **Salidas** y **Canceladas**. El filtro **Reservas** reúne pendientes y confirmadas. **Salidas** incluye las pendientes del día y las registradas.

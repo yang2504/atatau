@@ -3,12 +3,17 @@ import type { Data, Folio } from "../../lib/types";
 import { shortDate, statusNames, today } from "../../lib/api";
 import { Empty, Icon } from "../../components/UI";
 import { folioMatches, nameMatches } from "../../lib/guestSearch";
+import { folioLocations, type OpenRoom } from "../../lib/privateRooms";
+import { money } from "../../lib/money";
+import { RoomLink } from "./RoomAccounts";
 export function Folios({
   data,
   onOpen,
+  onRoom,
 }: {
   data: Data;
   onOpen: (folio: Folio) => void;
+  onRoom: OpenRoom;
 }) {
   const [query, setQuery] = useState("");
   const [month, setMonth] = useState(() => today().slice(0, 7));
@@ -18,17 +23,10 @@ export function Folios({
   const byId = new Map(
     data.reservations.map((reservation) => [reservation.id, reservation]),
   );
-  const roomsById = new Map(data.rooms.map((room) => [room.id, room]));
+  const day = today();
   const roomsByFolio = new Map(data.folios.map((folio) => {
     const reservation = byId.get(folio.reservation_id);
-    const assignments = reservation?.room_assignments ?? [];
-    const ids = folio.assigned_room_id !== null ? [folio.assigned_room_id] : reservation?.moves.length ? data.rooms.filter((room) => room.units.some((unit) =>
-      reservation.occupancy.some((span) => span.unit_id === unit.id))).map((room) => room.id)
-      : assignments.length ? assignments.map((item) => item.room_id) : [folio.room_id];
-    return [folio.id, ids.flatMap((id) => {
-      const room = id === null ? undefined : roomsById.get(id);
-      return room ? [room] : [];
-    })] as const;
+    return [folio.id, folioLocations(folio, reservation, data.rooms).map(({ room }) => room)] as const;
   }));
   const folioRooms = (folio: Folio) => roomsByFolio.get(folio.id) ?? [];
   const matchesType = (folio: Folio, kind: typeof type) => {
@@ -65,9 +63,9 @@ export function Folios({
             onChange={(e) => { if (e.target.value) setMonth(e.target.value); }} /></label>
           <label className="check-option"><input type="checkbox" checked={allMonths}
             onChange={(e) => setAllMonths(e.target.checked)} /> Todos los meses</label>
-          <label>Huésped o reserva<input
+          <label>Habitación, huésped o reserva<input
             type="search"
-            placeholder="Nombre o # de reserva"
+            placeholder="Habitación, nombre o #"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
           /></label>
@@ -94,6 +92,9 @@ export function Folios({
           {room.name}{!room.active && " (inactiva)"} · {byType.filter((folio) => matchesRoom(folio, room.id)).length}
         </button>)}
       </div>
+      {type === "private" && (allMonths || month === day.slice(0, 7)) &&
+        roomTabs.filter((room) => roomId === room.id || (roomId === null && nameMatches(query, room.name)))
+          .map((room) => <RoomLink key={room.id} data={data} room={room} day={day} onRoom={onRoom} sharedOnly />)}
       {!folios.length ? (
         <Empty
           title={
@@ -119,7 +120,9 @@ export function Folios({
               </tr>
             </thead>
             <tbody>
-              {folios.map((f) => (
+              {folios.map((f) => {
+                const due = byId.get(f.reservation_id)?.folio_balances[f.id];
+                return (
                 <tr key={f.id}>
                   <td>
                     <strong className="table-id"><Icon name="book" size={16} />{f.title}</strong>
@@ -135,6 +138,7 @@ export function Folios({
                     <span className={`tag ${f.status}`}>
                       {statusNames[f.status]}
                     </span>
+                    {due !== undefined && due > 0 && <strong className="cell-sub room-due">Debe {money(due)}</strong>}
                   </td>
                   <td>
                     <button className="button secondary compact" onClick={() => onOpen(f)}>
@@ -142,7 +146,8 @@ export function Folios({
                     </button>
                   </td>
                 </tr>
-              ))}
+              );
+              })}
             </tbody>
           </table>
         </div>

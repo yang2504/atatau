@@ -1,5 +1,11 @@
 # Cambios y decisiones importantes
 
+## 2026-12-21 — PAX y hojas de consumo en privadas compartidas
+
+- La asignación física única ocultaba a las personas trasladadas. El calendario, Habitaciones y el detalle de la reserva ahora muestran el PAX de la privada por noche, con las fechas de cada cuenta. Se conserva la ocupación exclusiva para reservas nuevas.
+- El recibo del tramo compartido abre una ventana con cada titular, su hoja y el saldo. El rojo se mantiene mientras haya una deuda. El buscador superior, Hojas de consumo y los cargos del Pub reconocen la privada de destino. Los pagos siguen separados y los traslados registrados se leen sin migración.
+- Pasaron las 32 pruebas, TypeScript y la compilación. En Chrome, con una cuenta de recepción y una base temporal, se verificaron 3 de 4 PAX, el selector en escritorio y móvil, la búsqueda de la habitación 2, el cobro de Bs 200 y un consumo posterior de Bs 8 en la hoja trasladada. Cambios incluidos en v1.27.3.
+
 ## 2026-12-21 — Calendario en reservas vinculadas y traslado para compartir una privada
 
 - Volvió el calendario visual de entrada y salida al editar una reserva vinculada y al alargar su estadía. La llegada registrada sigue fija.

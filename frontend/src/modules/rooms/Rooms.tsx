@@ -2,15 +2,19 @@ import { useState, type FormEvent } from "react";
 import type { Data, Room, User } from "../../lib/types";
 import { addDays, api, today } from "../../lib/api";
 import { occupiedUnits } from "../../lib/lodging";
+import { privateMembers, roomNight, type OpenRoom } from "../../lib/privateRooms";
+import { RoomLink } from "../folios/RoomAccounts";
 import { ErrorBox, Icon, Empty, Modal } from "../../components/UI";
 export function Rooms({
   data,
   user,
   onSaved,
+  onRoom,
 }: {
   data: Data;
   user: User;
   onSaved: () => Promise<void>;
+  onRoom: OpenRoom;
 }) {
   const [error, setError] = useState(""),
     [busy, setBusy] = useState(false);
@@ -73,12 +77,9 @@ export function Rooms({
           {data.rooms.map((room) => {
             const day = today();
             const roomUnits = new Set(room.units.map((unit) => unit.id));
-            const assigned = data.reservations.filter(
-              (r) => occupiedUnits(r, day, addDays(day, 1)).some((id) => roomUnits.has(id)),
-            );
-            const pax = assigned.reduce((sum, r) => sum + (r.room_assignments.find((place) => place.room_id === room.id)?.pax ?? r.pax) +
-              r.added_guests.filter((guest) => guest.joined_on <= day && roomUnits.has(guest.unit_id)).length, 0),
-              blocked = new Set(assigned.flatMap((r) => occupiedUnits(r, day, addDays(day, 1))));
+            const blocked = new Set(data.reservations.flatMap((r) => occupiedUnits(r, day, addDays(day, 1)))
+              .filter((id) => roomUnits.has(id)));
+            const pax = room.type === "private" ? roomNight(privateMembers(data.reservations, room.id), day).pax : blocked.size;
             const free = room.units
               .filter((u) => u.active && !blocked.has(u.id))
               .reduce((sum, u) => sum + u.capacity, 0);
@@ -106,9 +107,9 @@ export function Rooms({
                 </div>
                 <div className="room-bottom">
                   <span>
-                    {room.active
-                      ? `${free} plazas disponibles para reservar`
-                      : "Inhabilitada"}
+                    {!room.active ? "Inhabilitada" : room.type === "private" && pax > 0
+                      ? pax === room.capacity ? "Habitación llena" : `${room.capacity - pax} de ${room.capacity} plazas sin ocupar`
+                      : `${free} plazas disponibles para reservar`}
                   </span>
                   {canManage && (
                     <div className="row-actions">
@@ -121,11 +122,12 @@ export function Rooms({
                     </div>
                   )}
                 </div>
-                {room.type === "private" && pax > 0 && (
+                {room.type === "private" && pax > 0 && <>
+                  <RoomLink data={data} room={room} day={day} onRoom={onRoom} />
                   <small className="muted">
-                    Una privada ocupada se reserva completa.
+                    Una privada ocupada solo admite traslados con plazas libres en todas las noches.
                   </small>
-                )}
+                </>}
               </article>
             );
           })}

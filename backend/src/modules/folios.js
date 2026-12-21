@@ -91,6 +91,7 @@ export function reservationFolioBalances(db, reservationId) {
       balance_cents: entries(db, folio).reduce((due, row) => due + Math.max(0, row.balance_cents), 0) }));
   return {
     folio_balance_cents: balances.reduce((sum, row) => sum + row.balance_cents, 0),
+    folio_balances: Object.fromEntries(balances.map((row) => [row.id, row.balance_cents])),
     room_folios: balances.filter((row) => row.room_id !== null),
   };
 }

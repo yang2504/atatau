@@ -3,6 +3,7 @@ import { Empty, Icon } from "../../components/UI";
 import { daysBetween, shortDate, statusNames } from "../../lib/api";
 import { nameMatches, reservationMatches } from "../../lib/guestSearch";
 import { paxOn } from "../../lib/lodging";
+import { guestUnits, privateMembers, roomNight } from "../../lib/privateRooms";
 import type { Reservation, Room } from "../../lib/types";
 
 const pageSize = 10;
@@ -91,13 +92,9 @@ export function ReservationList({ reservations, rooms, day, onEdit }: {
           {pageRows.map((reservation) => {
             const { check_in: arrival, check_out: departure, room_assignments: assignments } = reservation;
             const nights = daysBetween(arrival, departure);
-            const occupancy = reservation.status === "in_house" && arrival <= day && day < departure
-              ? reservation.occupancy.filter((span) => span.starts_on <= day && day < span.ends_on) : reservation.occupancy;
-            const unitIds = new Set(occupancy.map((span) => span.unit_id));
+            const current = reservation.status === "in_house" && arrival <= day && day < departure;
+            const unitIds = guestUnits(reservation, current ? day : undefined);
             const links = reservation.partial_stays;
-            const sharedUnit = reservation.private_shares.find((share) => share.reservation_id === reservation.id)?.unit_id
-              ?? links.find((split) => split.child_id === reservation.id)?.shared_unit_id;
-            if (sharedUnit) unitIds.add(sharedUnit);
             return <tr key={reservation.id} role="row">
               <td role="cell" className="reservation-list-guest">
                 <strong>{reservation.guest_name}</strong>
@@ -119,9 +116,11 @@ export function ReservationList({ reservations, rooms, day, onEdit }: {
                   const units = room.units.filter((unit) => unitIds.has(unit.id));
                   if (!units.length) return null;
                   const guests = assignments.find((place) => place.room_id === room.id)?.pax;
+                  const night = current && room.type === "private" ? roomNight(privateMembers(reservations, room.id), day) : null;
                   return <div key={room.id}>
                     {room.name}{guests !== undefined && ` · ${guests} PAX`}
-                    <small className="cell-sub">{room.type === "dorm" ? units.map((unit) => unit.label).join(", ") : "Habitación completa"}</small>
+                    <small className="cell-sub">{room.type === "dorm" ? units.map((unit) => unit.label).join(", ")
+                      : night && night.present.length > 1 ? `Compartida · ${night.pax} PAX en total` : "Privada"}</small>
                   </div>;
                 })}
               </td>
