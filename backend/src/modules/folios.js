@@ -203,12 +203,23 @@ function entries(db, folio, full = 0) {
 }
 
 export function lodgingForSplit(db, folioId, day) {
+  const transferSources = db.prepare(`
+    SELECT day,id,SUM(amount) AS retained_cents FROM (
+      SELECT p.lodging_day AS day,p.id,p.retained_cents AS amount FROM folio_payment_balances p
+      WHERE p.folio_id=:folio AND p.voided=0 AND p.method<>'A/C CAMILO' AND p.lodging_day>=:day
+      UNION ALL
+      SELECT target_day,source_payment_id,amount_cents FROM folio_split_credits
+      WHERE target_folio_id=:folio AND target_day>=:day
+      UNION ALL
+      SELECT source_day,source_payment_id,-amount_cents FROM folio_split_credits
+      WHERE source_folio_id=:folio AND source_day>=:day
+    ) GROUP BY day,id HAVING SUM(amount)>0 ORDER BY day,id
+  `).all({ folio: folioId, day });
   return entries(db, findFolio(db, folioId))
     .filter((row) => row.lodging_day && row.day >= day)
-    .map(({ day, base_total_cents, total_cents, paid_cents, payments }) => {
-      const available = payments.filter((p) => !p.voided && p.method !== "A/C CAMILO" && p.retained_cents > 0);
-      return { day, adjustment_cents: total_cents - base_total_cents, paid_cents, available };
-    });
+    .map(({ day, base_total_cents, total_cents, paid_cents }) =>
+      ({ day, adjustment_cents: total_cents - base_total_cents, paid_cents,
+        available: transferSources.filter((payment) => payment.day === day) }));
 }
 
 export function applyLodgingSplit(db, sourceId, targetId, day, end, remainingRate, targetRate, credit, nights) {
@@ -227,8 +238,9 @@ export function applyLodgingSplit(db, sourceId, targetId, day, end, remainingRat
   const update = db.prepare(`INSERT INTO reservation_night_rates(reservation_id,day,nightly_cents) VALUES(?,?,?)
     ON CONFLICT(reservation_id,day) DO UPDATE SET nightly_cents=excluded.nightly_cents`);
   const targets = [...nightDates(day, end)].map((day) => ({ day, remaining: targetRate }));
-  const insert = db.prepare(`INSERT INTO folio_split_credits(source_payment_id,target_folio_id,target_day,amount_cents)
-    VALUES(?,?,?,?) ON CONFLICT(source_payment_id,target_folio_id,target_day)
+  const sourceFolio = db.prepare("SELECT id FROM folios WHERE reservation_id=? AND guest_id IS NULL").get(sourceId).id;
+  const insert = db.prepare(`INSERT INTO folio_split_credits(source_payment_id,source_folio_id,source_day,target_folio_id,target_day,amount_cents)
+    VALUES(?,?,?,?,?,?) ON CONFLICT(source_payment_id,source_folio_id,source_day,target_folio_id,target_day)
     DO UPDATE SET amount_cents=amount_cents+excluded.amount_cents`);
   let extra = credit - minimum;
   let targetIndex = 0;
@@ -243,7 +255,7 @@ export function applyLodgingSplit(db, sourceId, targetId, day, end, remainingRat
       while (applied > 0) {
         const target = targets[targetIndex];
         const amount = Math.min(applied, target.remaining);
-        insert.run(payment.id, targetId, target.day, amount);
+        insert.run(payment.id, sourceFolio, night.day, targetId, target.day, amount);
         applied -= amount;
         target.remaining -= amount;
         if (target.remaining === 0) targetIndex++;
@@ -662,7 +674,7 @@ export function folioModule(db) {
       if (payment.method === "A/C CAMILO")
         fail("Este importe está a cargo de Camilo y no se recibió en caja. Corrige el registro o solicita su anulación.", 409);
       const payments = db.prepare(`SELECT p.id,p.retained_cents-COALESCE((
-        SELECT SUM(c.amount_cents) FROM folio_split_credits c WHERE c.source_payment_id=p.id),0) AS refundable
+        SELECT SUM(c.amount_cents) FROM folio_split_credits c WHERE c.source_payment_id=p.id AND c.source_folio_id=p.folio_id),0) AS refundable
         FROM folio_payment_balances p WHERE p.${group ? "group_id" : "id"}=? AND p.voided=0 ORDER BY p.id DESC`)
         .all(paymentId).filter((item) => item.refundable > 0);
       const available = payments.reduce((sum, item) => sum + item.refundable, 0);

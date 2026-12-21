@@ -12,8 +12,8 @@ export function occupiedUnits(reservation: Reservation, start: string, end: stri
 }
 
 export function paxOn(reservation: Reservation, day: string) {
-  const split = reservation.partial_stay;
-  const separated = split?.source_id === reservation.id && split.day <= day ? split.guest_ids.length : 0;
+  const separated = reservation.partial_stays.filter((split) => split.source_id === reservation.id && split.day <= day)
+    .reduce((sum, split) => sum + split.guest_ids.length, 0);
   return reservation.pax - separated + reservation.added_guests.filter((guest) => guest.joined_on <= day).length;
 }
 

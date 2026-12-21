@@ -115,3 +115,80 @@ for (const type of ["dorm", "private"]) {
       assert.deepEqual(occupied.map((row) => row.unit_id), sourceUnits.map((unit) => unit.id));
     }));
 }
+
+test("las reservas vinculadas se editan, amplían y vuelven a dividir con el mismo abono original", () =>
+  reception(async ({ send, db, day, date, stay }) => {
+    const { body: { id } } = await send("/reservations", stay);
+    const { body: [invoice] } = await send("/folios");
+    const paid = await send(`/folios/${invoice.id}/stay-payments`,
+      { scope: "folio", day, method: "QR", full_stay: true, amount_cents: 60000, expected_balance_cents: 60000 });
+    assert.equal(paid.status, 201, paid.body.error);
+    const cash = (await send("/cash/daily")).body;
+    async function split(id, count, rate, credit) {
+      const path = `/reservations/${id}/partial-stay`;
+      const plan = (await send(`${path}?day=${day}`)).body;
+      return send(path, { version: plan.version, day, mode: "keep", holder: "Cuenta vinculada QA",
+        guest_ids: plan.people.slice(-count).map((guest) => guest.id), source_nightly_cents: rate,
+        target_nightly_cents: rate, credit_cents: credit });
+    }
+    const first = await split(id, 2, 10000, 20000);
+    assert.equal(first.status, 201, first.body.error);
+    const descendant = await split(first.body.id, 1, 5000, 10000);
+    assert.equal(descendant.status, 201, descendant.body.error);
+    const sibling = await split(id, 1, 5000, 10000);
+    assert.equal(sibling.status, 201, sibling.body.error);
+    const affected = [id, first.body.id, descendant.body.id, sibling.body.id];
+    const saved = (await send("/reservations")).body;
+    assert.deepEqual(affected.map((id) => saved.find((r) => r.id === id).lodging_paid_cents), [30000, 10000, 10000, 10000]);
+    assert.deepEqual(affected.map((id) => saved.find((r) => r.id === id).partial_stays.length), [2, 2, 1, 1]);
+    const physical = (id) => saved.find((r) => r.id === id).occupancy.find((span) => span.starts_on <= day && day < span.ends_on).unit_id;
+    assert.equal(new Set(affected.map(physical)).size, 4);
+    assert.deepEqual((await send("/cash/daily")).body, cash);
+    const path = `/reservations/${id}`;
+    const dates = { check_in: stay.check_in, expected_check_in: stay.check_in, expected_check_out: stay.check_out };
+    const edit = await send(path, { ...dates, check_out: stay.check_out, guest_name: "Titular corregido",
+      comments: "Cambio de recepción" }, "PUT");
+    assert.equal(edit.status, 200, edit.body.error);
+    assert.equal((await send(path, { ...dates, check_out: date(1) }, "PUT")).status, 409);
+    const extend = await send(path + "/extend", { ...dates, check_out: date(4), extension_nightly_cents: 6500 });
+    assert.equal(extend.status, 200, extend.body.error);
+    assert.equal((await send(path, { ...dates, expected_check_out: date(4), check_out: date(3) }, "PUT")).status, 200);
+    const { body: current } = await send("/reservations");
+    const source = current.find((row) => row.id === id);
+    assert.equal(source.check_out, date(3));
+    assert.equal(source.guest_name, "Titular corregido");
+    assert.equal(source.comments, "Cambio de recepción");
+    assert.equal(source.night_rates[date(2)], 6500);
+    assert.equal(source.night_rates[date(3)], undefined);
+    assert.equal(current.find((row) => row.id === sibling.body.id).check_out, date(2));
+    assert.equal(db.prepare("SELECT COUNT(*) AS n FROM folio_payments").get().n, 3);
+    assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
+  }));
+
+test("la extensión de una cuenta que comparte una privada respeta los cruces y mantiene ocupada la habitación", () =>
+  reception(async ({ send, db, room, day, date, stay }) => {
+    const original = { ...stay, pax: 2, unit_ids: [room.units[0].id] };
+    const { body: { id } } = await send("/reservations", original);
+    const path = `/reservations/${id}/partial-stay`;
+    const { body: plan } = await send(`${path}?day=${day}`);
+    const { body: child } = await send(path, { version: plan.version, day, mode: "keep", guest_ids: [plan.people[1].id],
+      holder: "Cuenta privada", source_nightly_cents: 10000, target_nightly_cents: 10000, credit_cents: 0 });
+    const conflict = { ...original, pax: 1, check_in: date(3), check_out: date(5) };
+    const other = await send("/reservations", conflict);
+    assert.equal(other.status, 201, other.body.error);
+    const params = { check_in: day, expected_check_in: day, expected_check_out: stay.check_out,
+      check_out: date(4), extension_nightly_cents: 8000 };
+    const extend = `/reservations/${child.id}/extend`;
+    assert.equal((await send(extend, params)).status, 409);
+    await send(`/reservations/${other.body.id}`, { ...conflict, status: "cancelled" }, "PUT");
+    assert.equal((await send(extend, params)).status, 200);
+    const occupancy = db.prepare("SELECT reservation_id,ends_on FROM reservation_occupancy WHERE unit_id=? AND starts_on<=? AND ends_on>?")
+      .all(room.units[0].id, date(3), date(3)).filter((row) => row.reservation_id === id);
+    assert.equal(occupancy[0].ends_on, date(4));
+    const childReservation = (await send("/reservations")).body.find((row) => row.id === child.id);
+    assert.equal(childReservation.check_out, date(4));
+    const attempt = await send("/reservations", conflict);
+    assert.equal(attempt.status, 409, attempt.body.error);
+    const breakfasts = (await send(`/reservations/breakfast?day=${date(4)}`)).body;
+    assert.deepEqual(breakfasts.map((entry) => entry.reservation_id), [child.id]);
+  }));

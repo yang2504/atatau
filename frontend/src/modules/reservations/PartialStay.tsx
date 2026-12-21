@@ -22,7 +22,9 @@ export function PartialStay({ reservation: r, data, onClose, onSaved }: {
   onSaved: () => Promise<void>;
 }) {
   const path = `/reservations/${r.id}/partial-stay`;
-  const [day, setDay] = useState(today);
+  const firstDay = [today(), ...r.partial_stays.filter((split) => split.source_id === r.id).map((split) => split.day)]
+    .sort().at(-1)!;
+  const [day, setDay] = useState(firstDay);
   const [plan, setPlan] = useState<Plan | null>(null);
   const [selected, setSelected] = useState<number[]>([]);
   const [mode, setMode] = useState<"keep" | "move">("keep");
@@ -46,8 +48,9 @@ export function PartialStay({ reservation: r, data, onClose, onSaved }: {
   }, [day, path]);
 
   const count = selected.length;
+  const eligible = plan?.people.length ?? 0;
   const originalRate = plan?.nightly_cents ?? 0;
-  const suggested = Math.floor(originalRate * count / r.pax);
+  const suggested = eligible ? Math.floor(originalRate * count / eligible) : 0;
   const sourceInput = sourceRate ?? ((originalRate - suggested) / 100).toFixed(2);
   const targetInput = targetRate ?? (mode === "keep" ? (suggested / 100).toFixed(2) : "");
   const moneyInput = (value: string) => /^\d{1,9}([.,]\d{1,2})?$/.test(value) ? cents(value) : null;
@@ -69,7 +72,7 @@ export function PartialStay({ reservation: r, data, onClose, onSaved }: {
   const paid = plan?.nights.reduce((sum, night) => sum + night.paid_cents, 0) ?? 0;
   const adjustment = plan?.nights.reduce((sum, night) => sum + night.adjustment_cents, 0) ?? 0;
   const defaultHolder = plan?.people.find((guest) => selected.includes(guest.id))?.name ?? "";
-  const valid = !!plan && count > 0 && count < r.pax && source !== null && source <= 100_000_000 &&
+  const valid = !!plan && count > 0 && count < eligible && source !== null && source <= 100_000_000 &&
     target !== null && target <= 100_000_000 && transferred !== null && transferred >= minimum && transferred <= maximum &&
     !cannotApply && (mode === "keep" || !!destination && units.length === (destination.room.type === "private" ? 1 : count));
 
@@ -101,7 +104,7 @@ export function PartialStay({ reservation: r, data, onClose, onSaved }: {
       <ErrorBox message={error} />
       {!saved && <fieldset className="form-stack" disabled={busy}>
         <label>Desde qué noche
-          <input type="date" min={today()} max={addDays(r.check_out, -1)} required value={day}
+          <input type="date" min={firstDay} max={addDays(r.check_out, -1)} required value={day}
             onChange={(event) => {
               setDay(event.target.value); setPlan(null); setError(""); setSelected([]); setBeds([]);
               setSourceRate(null); setTargetRate(null); setCredit("");
@@ -114,7 +117,7 @@ export function PartialStay({ reservation: r, data, onClose, onSaved }: {
               const bed = data.rooms.find((room) => room.id === plan.room.room_id)?.units.find((unit) => unit.id === guest.unit_id);
               const checked = selected.includes(guest.id);
               return <label key={guest.id} className="bed-option"><input type="checkbox" checked={checked}
-                disabled={!checked && count >= r.pax - 1}
+                disabled={!checked && count >= eligible - 1}
                 onChange={() => { setSelected(checked ? selected.filter((id) => id !== guest.id) : [...selected, guest.id]); setBeds([]); }} />
                 {guest.name}{plan.room.type === "dorm" && bed ? ` · ${bed.label}` : ""}
               </label>;

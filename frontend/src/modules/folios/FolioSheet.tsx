@@ -56,7 +56,7 @@ export function FolioSheet({
   const reservation = data.reservations.find(
     (r) => r.id === folio.reservation_id,
   );
-  const split = reservation?.partial_stay;
+  const linked = reservation?.partial_stays ?? [];
   const locations = data.rooms.flatMap((room) => {
     if (folio.assigned_room_id !== null && room.id !== folio.assigned_room_id) return [];
     const units = room.units.filter((unit) => reservation?.occupancy.some((span) => span.unit_id === unit.id &&
@@ -206,8 +206,8 @@ export function FolioSheet({
           {folio.assigned_room_id !== null && <p>Titular de la reserva · {folio.guest_name}</p>}
           <p>{locations.join(" / ") || folio.room_name || "Habitación sin asignar"}</p>
           <p>{shortDate(arrival, true)} → {shortDate(folio.check_out, true)} · {nights} {nights === 1 ? "noche" : "noches"} · {folio.joined_on ? 1
-            : split && reservation ? paxOn(reservation, today()) : (folio.room_pax ?? folio.pax) + addedPax} PAX</p>
-          {split && <p>Reserva vinculada #{split.source_id === folio.reservation_id ? split.child_id : split.source_id} · Desde el {shortDate(split.day)}</p>}
+            : linked.length && reservation ? paxOn(reservation, today()) : (folio.room_pax ?? folio.pax) + addedPax} PAX</p>
+          {linked.map((split) => <p key={split.child_id}>Reserva vinculada #{split.source_id === folio.reservation_id ? split.child_id : split.source_id} · Desde el {shortDate(split.day)}</p>)}
           {folio.arrival_time && <p>Llegada prevista · {folio.arrival_time}</p>}
         </div>
         {entries && <dl className="folio-summary" aria-label="Resumen de la cuenta">

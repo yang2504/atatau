@@ -13,12 +13,14 @@ import { GroupRooms } from "./GroupRooms";
 import { AddGuest } from "./AddGuest";
 import { DocumentScanner } from "./DocumentScanner";
 import { SplitGroupFolios, loadRoomSplitPlan } from "./SplitGroupFolios";
+import { ExtendStay } from "./ExtendStay";
 const PartialStay = lazy(() => import("./PartialStay").then((module) => ({ default: module.PartialStay })));
 
 function canSplitStay(r: Reservation) {
   const day = today();
-  return r.status === "in_house" && r.pax > 1 && r.check_out > day && r.check_in <= day &&
-    r.folio_mode === "shared" && !r.partial_stay && !r.room_assignments.length && !r.added_guests.length;
+  const first = [day, ...r.partial_stays.filter((split) => split.source_id === r.id).map((split) => split.day)].sort().at(-1)!;
+  return r.status === "in_house" && paxOn(r, first) > 1 && r.check_out > first && r.check_in <= day &&
+    r.folio_mode === "shared" && !r.room_assignments.length && !r.added_guests.length;
 }
 
 export function ReservationForm({
@@ -42,6 +44,7 @@ export function ReservationForm({
 }) {
   const r = reservation;
   const [separatingStay, setSeparatingStay] = useState(false);
+  const [extendingLinked, setExtendingLinked] = useState(false);
   const [reopening, setReopening] = useState(false);
   const [confirmingNoShow, setConfirmingNoShow] = useState(false);
   const [splitPlan, setSplitPlan] = useState<Awaited<ReturnType<typeof loadRoomSplitPlan>> | null>(null);
@@ -247,14 +250,25 @@ export function ReservationForm({
     }
   }
 
-  async function updateLinkedDeparture() {
+  async function updateLinkedStay(event?: FormEvent<HTMLFormElement>) {
+    event?.preventDefault();
     if (!r || busy) return;
+    const fields = event ? new FormData(event.currentTarget) : null;
     setBusy(true);
     setError("");
     let applied = saved;
     try {
       if (!applied) {
-        if (r.status === "checked_out")
+        if (fields) {
+          await api(`/reservations/${r.id}`, {
+            expected_check_in: r.check_in, expected_check_out: r.check_out, check_in: r.check_in,
+            check_out: fields.get("check_out"), guest_name: fields.get("guest_name"),
+            comments: fields.get("comments"), breakfast: Number(fields.has("breakfast")),
+            arrival_time: fields.get("arrival_time"), platform_id: Number(fields.get("platform_id")),
+            guest_names: r.guests.filter((guest) => fields.has(`linked_guest_${guest.id}`))
+              .map((guest) => ({ id: guest.id, name: fields.get(`linked_guest_${guest.id}`) })),
+          }, "PUT");
+        } else if (r.status === "checked_out")
           await api(`/reservations/${r.id}/reopen`, { expected_check_out: r.check_out, expected_departure_id: r.departure_id });
         else await api(`/reservations/${r.id}/operation`, { status: "checked_out" });
         applied = true;
@@ -383,25 +397,63 @@ export function ReservationForm({
       <PartialStay reservation={r} data={data} onClose={() => setSeparatingStay(false)}
         onSaved={async () => { await onSaved(); onClose(); }} />
     </Suspense>;
-  if (r?.partial_stay) {
-    const split = r.partial_stay;
-    const original = split.source_id === r.id;
+  if (r?.partial_stays.length) {
+    const outgoing = r.partial_stays.filter((split) => split.source_id === r.id);
+    const separate = new Set(outgoing.filter((split) => split.day <= today()).flatMap((split) => split.guest_ids));
+    const incoming = r.partial_stays.find((split) => split.child_id === r.id);
+    const roomUnits = incoming?.shared_unit_id ? [incoming.shared_unit_id] :
+      [...new Set(r.occupancy.filter((span) => span.starts_on < r.check_out && span.ends_on >= r.check_out).map((span) => span.unit_id))];
+    const rooms = data.rooms.filter((room) => room.units.some((unit) => roomUnits.includes(unit.id)));
+    if (extendingLinked) return <ExtendStay reservation={r} rooms={rooms} reopening={r.status === "checked_out"}
+      onClose={() => setExtendingLinked(false)} onSaved={async () => { await onSaved(); onClose(); }} />;
     return <Modal title={`Reserva #${r.id} · ${statusNames[r.status]}`} onClose={onClose}>
-      <div className="form-stack">
+      <form className="form-stack" onSubmit={updateLinkedStay}>
         <ErrorBox message={error} />
-        <h3>{r.guest_name}</h3>
-        <p>{shortDate(r.check_in, true)} → {shortDate(r.check_out, true)} · {paxOn(r, today())} PAX</p>
-        <p>Vinculada a la reserva #{original ? split.child_id : split.source_id} desde el {shortDate(split.day, true)}.</p>
-        <ul>{r.guests.filter((guest) => !original || !split.guest_ids.includes(guest.id)).map((guest) =>
-          <li key={guest.id}>{guest.name}</li>)}</ul>
+        {!saved && <>
+          <label>Titular de la reserva<input name="guest_name" defaultValue={r.guest_name} maxLength={100} required /></label>
+          <p>{rooms.map((room) => room.name).join(" · ")} · {paxOn(r, today())} PAX</p>
+          <div className="form-grid">
+            <label>Llegada registrada<input type="date" value={r.check_in} readOnly /></label>
+            <label>Fecha de salida<input type="date" name="check_out" defaultValue={r.check_out}
+              min={r.check_out < today() ? r.check_out : today()} max={r.check_out} readOnly={r.status !== "in_house"} required /></label>
+          </div>
+          <p className="form-note">Puedes acortar la salida si las noches que se quitan no tienen abonos ni cambios registrados. Usa Alargar estadía para añadir noches.</p>
+          <div className="row-actions">
+            {r.status === "in_house" && <button type="button" className="button secondary" disabled={busy}
+              onClick={() => setExtendingLinked(true)}>Alargar estadía</button>}
+            {canSplitStay(r) && <button type="button" className="button secondary" disabled={busy}
+              onClick={() => setSeparatingStay(true)}>Separar huéspedes y cuenta</button>}
+          </div>
+          <details>
+            <summary>Reservas vinculadas y huéspedes actuales</summary>
+            <ul>{r.partial_stays.map((split) => <li key={split.child_id}>
+              Reserva #{split.source_id === r.id ? split.child_id : split.source_id} · Desde el {shortDate(split.day, true)}
+            </li>)}</ul>
+            <div className="form-grid">
+              {r.guests.filter((guest) => !separate.has(guest.id)).map((guest, i) =>
+                <label key={guest.id}>Huésped {i + 1}<input name={`linked_guest_${guest.id}`} defaultValue={guest.name} maxLength={100} required /></label>)}
+            </div>
+          </details>
+          <label className="row"><input name="breakfast" type="checkbox" defaultChecked={!!r.breakfast} /> Incluye desayuno</label>
+          <div className="form-grid">
+            <label>Canal<select name="platform_id" defaultValue={r.platform_id}>
+              {data.platforms.filter((platform) => platform.active || platform.id === r.platform_id)
+                .map((platform) => <option key={platform.id} value={platform.id}>{platform.name}</option>)}
+            </select></label>
+            <label>Hora prevista de llegada<input name="arrival_time" type="time" defaultValue={r.arrival_time} /></label>
+          </div>
+          <label>Observaciones<textarea name="comments" defaultValue={r.comments} maxLength={2000} /></label>
+        </>}
         <div className="modal-actions">
           {onOpenFolio && !saved && <button type="button" className="button secondary" onClick={() => onOpenFolio(r)}>Abrir hoja de consumo</button>}
-          {(saved || r.status === "in_house" || (r.status === "checked_out" && r.check_out >= today())) &&
-            <button type="button" className="button primary" disabled={busy} onClick={() => void updateLinkedDeparture()}>
-              {saved ? "Actualizar vista" : r.status === "in_house" ? "Registrar salida" : "Revertir salida"}
+          {!saved && (r.status === "in_house" || r.status === "checked_out") &&
+            <button type="button" className="button secondary" disabled={busy}
+              onClick={() => r.status === "checked_out" && r.check_out < today() ? setExtendingLinked(true) : void updateLinkedStay()}>
+              {r.status === "in_house" ? "Registrar salida" : "Revertir salida"}
             </button>}
+          <button className="button primary" disabled={busy}>{saved ? "Actualizar vista" : "Guardar cambios"}</button>
         </div>
-      </div>
+      </form>
     </Modal>;
   }
 

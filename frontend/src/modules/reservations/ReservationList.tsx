@@ -94,13 +94,15 @@ export function ReservationList({ reservations, rooms, day, onEdit }: {
             const occupancy = reservation.status === "in_house" && arrival <= day && day < departure
               ? reservation.occupancy.filter((span) => span.starts_on <= day && day < span.ends_on) : reservation.occupancy;
             const unitIds = new Set(occupancy.map((span) => span.unit_id));
-            const split = reservation.partial_stay;
-            if (split?.child_id === reservation.id && split.shared_unit_id) unitIds.add(split.shared_unit_id);
+            const links = reservation.partial_stays;
+            const sharedUnit = links.find((split) => split.child_id === reservation.id)?.shared_unit_id;
+            if (sharedUnit) unitIds.add(sharedUnit);
             return <tr key={reservation.id} role="row">
               <td role="cell" className="reservation-list-guest">
                 <strong>{reservation.guest_name}</strong>
                 <small className="cell-sub">{assignments.length ? "Grupo" : "Reserva"} #{reservation.id}</small>
-                {split && <small className="cell-sub">Vinculada a #{split.child_id === reservation.id ? split.source_id : split.child_id}</small>}
+                {!!links.length && <small className="cell-sub">Vinculada a {links
+                  .map((split) => `#${split.child_id === reservation.id ? split.source_id : split.child_id}`).join(", ")}</small>}
                 <small className="cell-sub">{reservation.platform_name}</small>
               </td>
               <td role="cell" className="reservation-list-stay">

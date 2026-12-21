@@ -1,5 +1,11 @@
 # Cambios y decisiones importantes
 
+## 2026-12-21 — Edición después de separar una estadía
+
+- El formulario de una reserva vinculada muestra la llegada y salida, permite cambiar los datos y recuperar **Alargar estadía**. Cada cuenta puede ajustar su salida: el sistema comprueba disponibilidad al ampliar y conserva las noches con abonos o cambios al acortar.
+- Se pueden separar de nuevo los huéspedes que quedan en cualquiera de las cuentas vinculadas. La migración 030 conserva las separaciones y traspasos anteriores y permite pasar crédito recibido a otra hoja sin duplicar cobros. Respaldar la base con Atatau cerrado antes de actualizar.
+- Pasaron 29 pruebas, TypeScript y compilación. Chrome comprobó la migración de una reserva dividida en v1.27.0, la edición, la ampliación y la segunda división con los abonos originales. Cambios incluidos en v1.27.1.
+
 ## 2026-12-21 — Traslado parcial y separación de pagos
 
 - **Separar huéspedes y cuenta** permite mover parte de una estadía de un cuarto o abrirles otra cuenta en la misma habitación. Recepción fija las dos tarifas a partir de la separación e indica manualmente el abono que pasa a la nueva hoja. El recibo y el movimiento de caja originales se conservan.

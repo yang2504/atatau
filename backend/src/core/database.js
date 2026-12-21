@@ -255,6 +255,18 @@ export function openDatabase(
       throw new Error("La migración 029 dejaría referencias sin resolver.");
     db.exec("PRAGMA user_version = 29");
   });
+  if (db.prepare("PRAGMA user_version").get().user_version < 30) {
+    db.exec("PRAGMA foreign_keys = OFF; PRAGMA legacy_alter_table = ON;");
+    try {
+      transaction(db, () => {
+        if (db.prepare("PRAGMA user_version").get().user_version >= 30) return;
+        db.exec(readFileSync(new URL("./030-linked-stay-edits.sql", import.meta.url), "utf8"));
+        if (db.prepare("PRAGMA foreign_key_check").get())
+          throw new Error("La migración 030 dejaría referencias sin resolver.");
+        db.exec("PRAGMA user_version = 30");
+      });
+    } finally { db.exec("PRAGMA legacy_alter_table = OFF; PRAGMA foreign_keys = ON;"); }
+  }
   db.prepare(
     "INSERT OR IGNORE INTO platforms (id,name,active) VALUES (1,'Sin reserva / directo',1),(2,'Booking',1),(3,'Hostelworld',1)",
   ).run();

@@ -325,14 +325,16 @@ export function Calendar({
                                   : "Con saldo";
                           };
                           const moved = r.moves.length > 0;
-                          const lastUnit = moved ? r.moves.find((move) => move.day === r.moves.at(-1)?.day)?.unit_id : r.unit_ids[0];
-                          const extendable = unit.active && !r.partial_stay && !span.guest_id && lastUnit === span.original_unit_id &&
-                            span.ends_on === r.check_out && r.status !== "checked_out";
+                          const linked = r.partial_stays.length > 0;
+                          const lastUnit = linked ? r.occupancy.find((item) => item.starts_on < r.check_out && item.ends_on >= r.check_out)?.original_unit_id
+                            : moved ? r.moves.find((move) => move.day === r.moves.at(-1)?.day)?.unit_id : r.unit_ids[0];
+                          const extendable = unit.active && !span.guest_id && lastUnit === span.original_unit_id &&
+                            span.starts_on < r.check_out && span.ends_on >= r.check_out && r.status !== "checked_out";
                           const place = r.room_assignments.find((item) => item.room_id === room.id);
                           const extra = r.added_guests.find((guest) => guest.id === span.guest_id);
-                          const roomPax = r.partial_stay ? paxOn(r, visibleNights[0]) : (place?.pax ?? r.pax) +
+                          const roomPax = linked ? paxOn(r, visibleNights[0]) : (place?.pax ?? r.pax) +
                             r.added_guests.filter((guest) => room.units.some((item) => item.id === guest.unit_id) && guest.joined_on < end).length;
-                          const canOpenFolio = (r.partial_stay || moved || !!extra ||
+                          const canOpenFolio = (linked || moved || !!extra ||
                             (place?.unit_ids[0] ?? r.unit_ids[0]) === span.original_unit_id) && hasFolio.has(r.id);
                           const roomFolio = r.room_folios.find((folio) => folio.room_id === room.id);
                           const hasDebt = (roomFolio?.balance_cents ?? r.folio_balance_cents) > 0;
@@ -359,7 +361,7 @@ export function Calendar({
                           return (
                             <Fragment key={`${r.id}-${span.starts_on}`}>
                             <button
-                              draggable={!!unit.active && !r.partial_stay && !place && !r.added_guests.length && !moved}
+                              draggable={!!unit.active && !linked && !place && !r.added_guests.length && !moved}
                               className={`reservation-block ${r.status}${extendable || canOpenFolio ? " has-actions" : ""}${visibleNights.length === 1 ? " single-night" : ""}${compact ? " compact-reservation" : ""}`}
                               style={{
                                 gridColumn: `${left + 2} / ${right + 2}`,

@@ -554,8 +554,8 @@ export default function App() {
               const places = data.rooms.flatMap((room) => {
                 const relevantDay = day === reservation.check_out ? addDays(day, -1) : day;
                 const assigned = occupiedUnits(reservation, relevantDay, addDays(relevantDay, 1));
-                const split = reservation.partial_stay;
-                if (split?.child_id === reservation.id && split.shared_unit_id) assigned.push(split.shared_unit_id);
+                const sharedUnit = reservation.partial_stays.find((split) => split.child_id === reservation.id)?.shared_unit_id;
+                if (sharedUnit) assigned.push(sharedUnit);
                 const units = room.units.filter((unit) => assigned.includes(unit.id));
                 return units.length ? [room.type === "dorm"
                   ? `${room.name} (${units.map((unit) => unit.label).join(", ")})` : room.name] : [];
