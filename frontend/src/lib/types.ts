@@ -76,6 +76,7 @@ export type Reservation = {
   night_rates: Record<string, number>;
   unit_ids: number[];
   room_assignments: RoomAssignment[];
+  partial_stay: { source_id: number; child_id: number; day: string; shared_unit_id: number | null; guest_ids: number[] } | null;
   added_guests: { id: number; name: string; joined_on: string; unit_id: number; nightly_cents: number }[];
   moves: { day: string; unit_id: number }[];
   occupancy: { unit_id: number; starts_on: string; ends_on: string; slot: string; original_unit_id: number; guest_id: number | null }[];
@@ -147,6 +148,7 @@ export type FolioEntry = {
   total_cents: number;
   paid_cents: number;
   stay_paid_cents: number;
+  split_credit_cents: number;
   balance_cents: number;
   author: string | null;
   payments: Payment[];

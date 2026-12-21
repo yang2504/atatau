@@ -106,6 +106,7 @@ export function userModule(db) {
     });
   });
   router.post("/setup", (req, res) => {
+    if (res.locals.radmin) fail("Completa la configuración inicial en la computadora de recepción.", 403);
     if (db.prepare("SELECT id FROM users LIMIT 1").get())
       fail("La configuración inicial ya se completó.", 409);
     login(req, res, newUser(db, req.body, "superadmin"));

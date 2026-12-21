@@ -8,7 +8,7 @@ import type { Data, Reservation } from "../../lib/types";
 export function canMoveStay(r: Reservation) {
   return (["pending", "confirmed", "in_house"].includes(r.status) ||
     (r.status === "checked_out" && r.check_out === today())) && r.check_out >= today() &&
-    !r.room_assignments.length && !r.added_guests.length;
+    !r.room_assignments.length && !r.added_guests.length && !r.partial_stay;
 }
 
 export function MoveStay({ reservation: r, data, extend, onClose, onSaved }: {

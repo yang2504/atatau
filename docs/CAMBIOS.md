@@ -1,5 +1,22 @@
 # Cambios y decisiones importantes
 
+## 2026-12-21 — Traslado parcial y separación de pagos
+
+- **Separar huéspedes y cuenta** permite mover parte de una estadía de un cuarto o abrirles otra cuenta en la misma habitación. Recepción fija las dos tarifas a partir de la separación e indica manualmente el abono que pasa a la nueva hoja. El recibo y el movimiento de caja originales se conservan.
+- La migración 029 añade el vínculo, los cambios de ocupación por noche y el traspaso interno. Respaldar la base con Atatau cerrado antes de actualizar. Se admite una separación por estadía con hoja conjunta y sin incorporaciones; las fechas y plazas quedan fijas después de la separación.
+- Pasaron las 27 pruebas, TypeScript y compilación. Se comprobó el traslado de dos huéspedes de una estadía pagada, el rechazo de cruces y de abonos fuera de rango, la conservación de caja y la separación sin traslado en dormitorio y privada. Chrome verificó el traslado y la separación sin cambio de habitación, ambos con abono manual. Cambios incluidos en v1.27.0.
+
+## 2026-12-21 — Corrección de llegadas marcadas No show
+
+- El superadministrador puede revertir un No show cuando el grupo sí llegó. Se vuelven a comprobar las plazas originales antes de registrar la llegada, con salida registrada si ya pasó la fecha prevista. La reserva, las hojas y los abonos conservan sus identificadores; la auditoría guarda la marca original. Sin migración.
+- Pasaron las 24 pruebas, TypeScript y compilación. En Chrome se comprobó la reversión desde el modal y que recepción solo puede consultar. Cambios incluidos en v1.27.0.
+
+## 2026-12-18 — Acceso opcional por Radmin VPN
+
+- Las administradoras pueden consultar y registrar movimientos desde casa con todos los permisos habituales de su rol. Ambos accesos usan la base de recepción.
+- La configuración local de Windows autoriza las IP de los equipos y abre únicamente la dirección del adaptador de Radmin. El servidor verifica IP, Host y Origin. El README documenta el firewall, el túnel cifrado y el respaldo previo. No requiere migración.
+- Pasaron 23 pruebas, TypeScript y compilación. En Chrome, usando una segunda dirección de loopback y una base temporal, se inició sesión como administradora y se registró un egreso de Caja Chica visible desde recepción. Cambios incluidos en v1.27.0. Queda pendiente activar la configuración y probarla desde las dos computadoras en la red real de Radmin.
+
 ## 2026-12-16 — Separación de hojas en grupos ya registrados
 
 - Desde **Editar** en una reserva de grupo, recepción puede separar una hoja conjunta y distribuir la tarifa nocturna original y los consumos por cuarto. Se conservan la reserva, sus plazas y los comprobantes, abonos y devoluciones de los consumos.

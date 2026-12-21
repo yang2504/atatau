@@ -14,28 +14,35 @@ import { audit, integer } from "./core/validation.js";
 import { transaction } from "./core/database.js";
 import { scanDocument } from "./modules/scanner.js";
 
-export function createApp(db) {
+export function createApp(db, radmin = null) {
   const app = express();
   app.disable("x-powered-by");
+  const localHosts = new Set(["127.0.0.1", "localhost", "[::1]"]);
+  const vpnAuthority = radmin ? `${radmin.host}:3001` : null;
   app.use((req, res, next) => {
     res.setHeader("X-Content-Type-Options", "nosniff");
     res.setHeader("Referrer-Policy", "same-origin");
     res.setHeader("X-Frame-Options", "DENY");
     if (req.path.startsWith("/api")) res.setHeader("Cache-Control", "no-store");
-    const hosts = new Set(["127.0.0.1", "localhost", "[::1]"]);
+    const changesData = !["GET", "HEAD", "OPTIONS"].includes(req.method);
+    if (radmin && req.socket.localAddress === radmin.host) {
+      if (req.headers.host !== vpnAuthority || !radmin.clients.has(req.socket.remoteAddress))
+        return res.status(403).json({ error: "Equipo no autorizado en la red de Atatau." });
+      if (changesData && req.headers.origin !== `http://${vpnAuthority}`)
+        return res.status(403).json({ error: "Abre Atatau desde su dirección de Radmin para realizar cambios." });
+      res.locals.radmin = true;
+      return next();
+    }
     try {
-      if (!hosts.has(new URL(`http://${req.headers.host}`).hostname))
+      if (!localHosts.has(new URL(`http://${req.headers.host}`).hostname))
         return res
           .status(403)
           .json({ error: "Acceso permitido solo desde este equipo." });
-      if (
-        !["GET", "HEAD", "OPTIONS"].includes(req.method) &&
-        req.headers.origin
-      ) {
+      if (changesData && req.headers.origin) {
         const origin = new URL(req.headers.origin);
         if (
           origin.protocol !== "http:" ||
-          !hosts.has(origin.hostname) ||
+          !localHosts.has(origin.hostname) ||
           !["3001", "5173"].includes(origin.port)
         )
           return res.status(403).json({ error: "Origen no permitido." });

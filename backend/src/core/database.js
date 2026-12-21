@@ -248,6 +248,13 @@ export function openDatabase(
       db.exec("PRAGMA user_version = 28");
     });
   }
+  transaction(db, () => {
+    if (db.prepare("PRAGMA user_version").get().user_version >= 29) return;
+    db.exec(readFileSync(new URL("./029-partial-stays.sql", import.meta.url), "utf8"));
+    if (db.prepare("PRAGMA foreign_key_check").get())
+      throw new Error("La migración 029 dejaría referencias sin resolver.");
+    db.exec("PRAGMA user_version = 29");
+  });
   db.prepare(
     "INSERT OR IGNORE INTO platforms (id,name,active) VALUES (1,'Sin reserva / directo',1),(2,'Booking',1),(3,'Hostelworld',1)",
   ).run();

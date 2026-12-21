@@ -1,6 +1,6 @@
 # Hostel Atatau
 
-Versión **v1.26.1** · 16 de diciembre de 2026. El ZIP de Windows incluye `VERSION.txt` para identificar la versión instalada.
+Versión **v1.27.0** · 21 de diciembre de 2026. El ZIP de Windows incluye `VERSION.txt` para identificar la versión instalada.
 
 Sistema web local para recepción. **Primera base funcional**, con React + TypeScript + Vite en `frontend/` y Node.js + Express + SQLite en `backend/`. Los datos se guardan en un archivo local; no se usa ningún servicio externo para operar.
 
@@ -17,6 +17,29 @@ Los datos del paquete se guardan en `%LOCALAPPDATA%\HostelAtatau\data` para la c
 Para actualizar en la PC de recepción, cierra Atatau con **Cerrar Atatau** (o Ctrl+C si usabas el iniciador antiguo) y copia la carpeta de datos como respaldo. Descarga el ZIP de la nueva versión, extráelo en una carpeta nueva y abre su `Atatau.exe` desde la misma cuenta de Windows. El sistema abrirá la base existente y aplicará las migraciones. Verifica tu sesión y tus reservas antes de retirar el acceso directo anterior.
 
 Si vas a trasladar una base de desarrollo, detén las dos instancias y copia el contenido de `backend/data/` a `%LOCALAPPDATA%\HostelAtatau\data` antes del primer arranque del paquete. Respalda la carpeta de destino si ya contiene datos.
+
+## Consultar y operar desde casa por Radmin VPN
+
+Instala Radmin VPN en la PC de recepción y en las dos computadoras de las administradoras. Crea una red privada e incorpora los tres equipos. La base y Atatau siguen en recepción. Cada administradora inicia sesión en el navegador con su propia cuenta y conserva los permisos habituales de su rol, incluidos los cambios de caja que ese rol permite. [Cómo crear y unirse a una red de Radmin](https://www.radmin-vpn.com/help/)
+
+1. Cierra Atatau y copia la carpeta `%LOCALAPPDATA%\HostelAtatau\data` como respaldo. En esa misma cuenta de Windows, guarda `radmin.json` dentro de `%LOCALAPPDATA%\HostelAtatau`, al lado de la carpeta `data`. Sustituye las direcciones del ejemplo por las que muestra Radmin. `host` es la dirección de recepción y `clients` contiene las direcciones de las administradoras.
+
+   ```json
+   {
+     "host": "26.10.20.30",
+     "clients": ["26.10.20.31", "26.10.20.32"]
+   }
+   ```
+
+2. En PowerShell como administrador de Windows, permite TCP 3001 en el adaptador **Radmin VPN** para esas dos direcciones. Sustituye también las tres direcciones del comando. Con esta conexión privada puedes mantener cerrados los puertos entrantes del router. [Reglas de Windows Firewall](https://learn.microsoft.com/windows/security/operating-system-security/network-security/windows-firewall/rules)
+
+   ```powershell
+   New-NetFirewallRule -DisplayName 'Hostel Atatau por Radmin VPN' -Direction Inbound -Action Allow -Protocol TCP -LocalPort 3001 -InterfaceAlias 'Radmin VPN' -LocalAddress 26.10.20.30 -RemoteAddress 26.10.20.31,26.10.20.32
+   ```
+
+3. Con Radmin conectado, abre **Atatau.exe** en recepción. En las computadoras de casa abre `http://26.10.20.30:3001` usando la IP real de recepción. La PC de recepción debe seguir encendida, con Atatau abierto y Radmin conectado. La primera configuración de cuentas se hace en recepción. El navegador usa HTTP dentro del túnel cifrado de Radmin. [Cifrado de Radmin VPN](https://www.radmin-vpn.com/security/)
+
+Si cambia una IP de Radmin, actualiza `radmin.json` y la regla de firewall, y reinicia Atatau. Para comprobar el arranque, cierra **Atatau.exe** y usa **Iniciar-Atatau.cmd**. La consola indica la dirección de Radmin habilitada o el motivo por el que el acceso quedó desactivado. Para volver al acceso solo local, retira `radmin.json` de esa carpeta y reinicia Atatau.
 
 ## Desarrollo desde el código fuente
 
@@ -73,6 +96,7 @@ Para generar el paquete de Windows desde el código, instala las dependencias co
 - Talonario editable en **Configuración → Tarifas sugeridas → Talonario**, por habitación, PAX y desayuno. Para reservas nuevas se sugiere la tarifa específica del canal, luego la del talonario y finalmente la base de la habitación, según disponibilidad. Recepción puede escribir el importe acordado por noche para todo el grupo. El talonario empieza vacío para cargar importes verificados.
 - Hojas de consumo conjuntas o individuales con hospedaje por noche, cargos de servicios, abonos parciales, saldo y registro del medio de pago y del usuario. Los importes individuales reparten la tarifa del grupo de forma que la suma sea exacta.
 - Las reservas pendientes se muestran con borde discontinuo y fondo transparente. Al terminar el día de llegada en Bolivia, Atatau marca como **No show** las reservas pendientes o confirmadas sin entrada registrada. Libera todas sus noches, habitaciones y camas. Puedes consultar la reserva y la hora del registro en **Reservas → No show**. Los abonos y las hojas se conservan.
+- Si los huéspedes sí llegaron, el superadministrador puede abrir la reserva en **Reservas → No show → Ver → Revertir No show** y confirmar la llegada. Atatau comprueba que las plazas originales estén disponibles en esas fechas. Conserva las hojas y sus abonos, y marca la reserva **En casa** o **Salida registrada** si la fecha de salida ya pasó.
 - En las reservas confirmadas, el naranja indica noches pagadas, el amarillo indica saldo y el gris indica noches sin tarifa o sin cargo.
 - Al registrar una entrada, activa el pago completo del hospedaje y elige **A/C CAMILO** si el huésped ya pagó al intermediario. Usa la tarifa acordada en Bs. La reserva se muestra en fucsia y la hoja indica hospedaje cubierto por Camilo, sin deuda por ese importe. Los servicios y consumos adicionales se pagan por separado.
 - El botón de la hoja en el calendario se vuelve rojo cuando cualquier huésped de esa reserva tiene cargos pendientes. Incluye hospedaje y consumos; una reserva de Camilo solo lo activa por cargos adicionales sin cubrir. El aviso se actualiza al registrar, editar, anular o reembolsar abonos.
@@ -86,6 +110,8 @@ Para generar el paquete de Windows desde el código, instala las dependencias co
 - La hoja muestra total, abonos y saldo junto a los datos de la reserva. El filtro **Con saldo** reúne los cargos pendientes. El importe y el estado se distinguen en rojo hasta cubrir el saldo.
 - Desde **Detalle de cargos** puedes agregar servicios, abonar una partida y consultar sus abonos. Los comprobantes de estadía y las devoluciones tienen un acceso junto a los cargos. En pantallas estrechas, cada cargo muestra los importes y acciones sin desplazamiento horizontal.
 - En una reserva puedes elegir una hoja por huésped o una cuenta conjunta a nombre de la persona encargada. Si dejas el encargado vacío, se usa el titular de la reserva.
+- En una estadía **En casa** de un solo cuarto con hoja conjunta, abre la reserva y pulsa **Separar huéspedes y cuenta**. Selecciona a quiénes les corresponde la nueva hoja y la primera noche de la separación. Puedes mantenerlos en la misma habitación o trasladarlos a otra. Confirma la tarifa nocturna de cada parte y escribe cuánto del abono de las noches pendientes pasa a la nueva hoja, incluido cero si corresponde. El formulario muestra el rango permitido y los saldos de hospedaje antes de confirmar. Las noches anteriores y los consumos ya registrados quedan en la hoja original. Caja conserva el cobro original.
+- La separación vincula dos reservas y se realiza una vez por estadía. Ambas hojas pueden recibir pagos y ambas reservas admiten registrar la salida. Las fechas y plazas de la división quedan fijas. Si un cobro financió la nueva hoja, la parte transferida queda protegida al corregir, anular o reembolsar. Antes de actualizar una instalación, respalda `%LOCALAPPDATA%\HostelAtatau\data` con Atatau cerrado. La migración 029 incorpora las reservas vinculadas y los traspasos internos de abonos.
 - **Caja del turno** registra automáticamente los abonos de servicios de recepción y los cobros de hospedaje. **Caja Pub** recibe las ventas cobradas en el Pub y los abonos de sus consumos cargados a huéspedes. En **Caja**, todos los roles pueden registrar ingresos y egresos del día en la caja correspondiente. Las ventas registradas desde Inventario Pub se contabilizan automáticamente. El movimiento conserva el turno y el nombre de quien lo registró. La vista **Egresos** muestra el detalle del período para el medio seleccionado.
 - Para cobrar en dólares o euros en una hoja de consumo o directamente en la reserva, elige la moneda e ingresa el efectivo recibido. La pantalla muestra la cotización aplicada, el equivalente y el vuelto en Bs. En **Tipos de cambio**, el dólar usa el BCB vigente o su respaldo de Configuración. El euro se obtiene en la columna de bolivianos por EUR de la tabla del BCB. Se muestra la fecha publicada y se aplica la última cotización guardada con cuatro decimales. Administración puede guardar un respaldo manual para cuando aún no haya datos del BCB.
 - Al pagar en dólares, puedes ingresar el efectivo exacto o elegir **Redondear abajo** y **Redondear arriba** para usar dólares enteros. Si el equivalente supera el importe del cobro, se calcula el vuelto en Bs. Si eliges el entero inferior, la diferencia en Bs queda pendiente.
@@ -180,7 +206,7 @@ La migración 017 habilita eliminar productos del catálogo y conserva los ident
 
 La migración 018 conserva las anulaciones de consumos del Pub. La 019 habilita A/C CAMILO en los registros de hospedaje y conserva los cobros, aplicaciones y devoluciones existentes. Antes de actualizar recepción, detén Atatau y respalda toda la carpeta de datos.
 
-La aplicación escucha exclusivamente en `127.0.0.1`: solo se accede desde el equipo del hostel. Los usuarios pueden turnarse en ese equipo; no está configurada para acceso por red ni multi-PC. Se usa la zona horaria `America/La_Paz` y fechas ISO sin hora para las estadías. La moneda de los gastos de novedades se asume bolivianos; confirmar al definir consumos.
+Por defecto la aplicación escucha en `127.0.0.1`. El acceso desde otras computadoras se activa con la configuración opcional de Radmin VPN descrita arriba. Se usa la zona horaria `America/La_Paz` y fechas ISO sin hora para las estadías. La moneda de los gastos de novedades se asume bolivianos; confirmar al definir consumos.
 
 ## Validación
 

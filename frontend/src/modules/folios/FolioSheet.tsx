@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { ErrorBox, Icon, Modal } from "../../components/UI";
 import { addDays, api, daysBetween, shortDate, statusNames, today } from "../../lib/api";
 import { cents, money, foreignPaymentMethods, paymentMethods, lodgingPaymentMethods } from "../../lib/money";
+import { paxOn } from "../../lib/lodging";
 import { ForeignPayment, foreignFields } from "../../components/ForeignPayment";
 import { CardCharge } from "../../components/CardCharge";
 import { ReservationStaff } from "../reservations/ReservationStaff";
@@ -55,6 +56,7 @@ export function FolioSheet({
   const reservation = data.reservations.find(
     (r) => r.id === folio.reservation_id,
   );
+  const split = reservation?.partial_stay;
   const locations = data.rooms.flatMap((room) => {
     if (folio.assigned_room_id !== null && room.id !== folio.assigned_room_id) return [];
     const units = room.units.filter((unit) => reservation?.occupancy.some((span) => span.unit_id === unit.id &&
@@ -203,7 +205,9 @@ export function FolioSheet({
           <p>Reserva #{folio.reservation_id} · {folio.platform_name} · {folio.assigned_room_id !== null ? "Cuenta por habitación" : folio.folio_mode === "shared" ? "Cuenta conjunta" : "Cuenta individual"}</p>
           {folio.assigned_room_id !== null && <p>Titular de la reserva · {folio.guest_name}</p>}
           <p>{locations.join(" / ") || folio.room_name || "Habitación sin asignar"}</p>
-          <p>{shortDate(arrival, true)} → {shortDate(folio.check_out, true)} · {nights} {nights === 1 ? "noche" : "noches"} · {folio.joined_on ? 1 : (folio.room_pax ?? folio.pax) + addedPax} PAX</p>
+          <p>{shortDate(arrival, true)} → {shortDate(folio.check_out, true)} · {nights} {nights === 1 ? "noche" : "noches"} · {folio.joined_on ? 1
+            : split && reservation ? paxOn(reservation, today()) : (folio.room_pax ?? folio.pax) + addedPax} PAX</p>
+          {split && <p>Reserva vinculada #{split.source_id === folio.reservation_id ? split.child_id : split.source_id} · Desde el {shortDate(split.day)}</p>}
           {folio.arrival_time && <p>Llegada prevista · {folio.arrival_time}</p>}
         </div>
         {entries && <dl className="folio-summary" aria-label="Resumen de la cuenta">
@@ -487,6 +491,9 @@ export function FolioSheet({
                   <td role="cell" className="folio-amount" data-label="Abonado">
                     {money(row.paid_cents)}
                     {!!row.stay_paid_cents && <small className="cell-sub">Incluido en cobro de estadía</small>}
+                    {!!row.split_credit_cents && <small className="cell-sub">
+                      {row.split_credit_cents > 0 ? "Abono recibido de hoja vinculada" : "Abono aplicado a hoja vinculada"} · {money(Math.abs(row.split_credit_cents))}
+                    </small>}
                   </td>
                   <td role="cell" className={`folio-amount${row.balance_cents > 0 ? " folio-row-due" : ""}`} data-label="Saldo">
                     <strong>{row.balance_cents === 0 && row.camilo_cents > 0 ? "A/C CAMILO" : money(row.balance_cents)}</strong>

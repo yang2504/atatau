@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { lazy, Suspense, useState, type FormEvent } from "react";
 import { UsdConversion } from "../../components/UsdConversion";
 import type { Data, Draft, Reservation, RoomAssignment } from "../../lib/types";
 import { api, today, addDays, daysBetween, shortDate, statusNames, localDateTime } from "../../lib/api";
@@ -8,11 +8,18 @@ import { ReservationStaff } from "./ReservationStaff";
 import { cents, money, foreignPaymentMethods, paymentMethods, lodgingPaymentMethods } from "../../lib/money";
 import { ForeignPayment, foreignFields } from "../../components/ForeignPayment";
 import { CardCharge } from "../../components/CardCharge";
-import { lodgingTotal, normalRoomRate, occupiedUnits } from "../../lib/lodging";
+import { lodgingTotal, normalRoomRate, occupiedUnits, paxOn } from "../../lib/lodging";
 import { GroupRooms } from "./GroupRooms";
 import { AddGuest } from "./AddGuest";
 import { DocumentScanner } from "./DocumentScanner";
 import { SplitGroupFolios, loadRoomSplitPlan } from "./SplitGroupFolios";
+const PartialStay = lazy(() => import("./PartialStay").then((module) => ({ default: module.PartialStay })));
+
+function canSplitStay(r: Reservation) {
+  const day = today();
+  return r.status === "in_house" && r.pax > 1 && r.check_out > day && r.check_in <= day &&
+    r.folio_mode === "shared" && !r.partial_stay && !r.room_assignments.length && !r.added_guests.length;
+}
 
 export function ReservationForm({
   data,
@@ -22,6 +29,7 @@ export function ReservationForm({
   onSaved,
   onOpenFolio,
   onMove,
+  canReverseNoShow,
 }: {
   data: Data;
   reservation?: Reservation;
@@ -30,9 +38,12 @@ export function ReservationForm({
   onSaved: () => Promise<void>;
   onOpenFolio?: (reservation: Reservation, roomId?: number) => void;
   onMove?: (reservation: Reservation) => void;
+  canReverseNoShow: boolean;
 }) {
   const r = reservation;
+  const [separatingStay, setSeparatingStay] = useState(false);
   const [reopening, setReopening] = useState(false);
+  const [confirmingNoShow, setConfirmingNoShow] = useState(false);
   const [splitPlan, setSplitPlan] = useState<Awaited<ReturnType<typeof loadRoomSplitPlan>> | null>(null);
   const [splitError, setSplitError] = useState("");
   const [reopenError, setReopenError] = useState("");
@@ -215,6 +226,49 @@ export function ReservationForm({
     }
   }
 
+  async function restoreArrival(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!r || busy) return;
+    setBusy(true);
+    setError("");
+    let applied = saved;
+    try {
+      if (!applied) {
+        await api(`/reservations/${r.id}/reverse-no-show`, { expected_no_show_at: r.no_show_at });
+        applied = true;
+        setSaved(true);
+      }
+      await onSaved();
+      onClose();
+    } catch (error) {
+      setError(applied ? "La llegada ya se corrigió. Pulsa Actualizar vista para ver el cambio." : (error as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function updateLinkedDeparture() {
+    if (!r || busy) return;
+    setBusy(true);
+    setError("");
+    let applied = saved;
+    try {
+      if (!applied) {
+        if (r.status === "checked_out")
+          await api(`/reservations/${r.id}/reopen`, { expected_check_out: r.check_out, expected_departure_id: r.departure_id });
+        else await api(`/reservations/${r.id}/operation`, { status: "checked_out" });
+        applied = true;
+        setSaved(true);
+      }
+      await onSaved();
+      onClose();
+    } catch (error) {
+      setError(applied ? "El cambio ya se guardó. Pulsa Actualizar vista." : (error as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (busy) return;
@@ -303,13 +357,53 @@ export function ReservationForm({
       <p>{shortDate(r.check_in, true)} → {shortDate(r.check_out, true)} · {r.pax + r.added_guests.length} PAX</p>
       <p className="form-note">La llegada no se registró en la fecha prevista. Se liberaron todas las plazas de la reserva.</p>
       {r.no_show_at && <p className="muted">Registro automático · {localDateTime(r.no_show_at)}</p>}
-      {onOpenFolio && <div className="modal-actions">
-        <button type="button" className="button secondary" onClick={() => onOpenFolio(r)}>
+      <div className="modal-actions">
+        {onOpenFolio && !confirmingNoShow && <button type="button" className="button secondary" onClick={() => onOpenFolio(r)}>
           <Icon name="receipt" size={16} /> Ver hojas de consumo
-        </button>
-      </div>}
+        </button>}
+        {canReverseNoShow && !confirmingNoShow && <button type="button" className="button primary"
+          onClick={() => setConfirmingNoShow(true)}>Revertir No show</button>}
+      </div>
+      {confirmingNoShow && <form className="form-stack" onSubmit={restoreArrival}>
+        <ErrorBox message={error} />
+        {!saved && <p>Confirma que los huéspedes sí llegaron. Se conservarán las fechas, las hojas de consumo y sus abonos.
+          {r.check_out < today() ? " La estadía quedará como Salida registrada." : " La reserva quedará En casa."}</p>}
+        <div className="modal-actions">
+          {!saved && <button type="button" className="button secondary" disabled={busy}
+            onClick={() => { setError(""); setConfirmingNoShow(false); }}>Volver</button>}
+          <button className="button primary" disabled={busy}>{saved ? "Actualizar vista" : "Confirmar llegada"}</button>
+        </div>
+      </form>}
     </div>
   </Modal>;
+  if (separatingStay && r)
+    return <Suspense fallback={<Modal title="Separar huéspedes y cuenta" onClose={() => setSeparatingStay(false)}>
+      <p role="status">Cargando la reserva…</p>
+    </Modal>}>
+      <PartialStay reservation={r} data={data} onClose={() => setSeparatingStay(false)}
+        onSaved={async () => { await onSaved(); onClose(); }} />
+    </Suspense>;
+  if (r?.partial_stay) {
+    const split = r.partial_stay;
+    const original = split.source_id === r.id;
+    return <Modal title={`Reserva #${r.id} · ${statusNames[r.status]}`} onClose={onClose}>
+      <div className="form-stack">
+        <ErrorBox message={error} />
+        <h3>{r.guest_name}</h3>
+        <p>{shortDate(r.check_in, true)} → {shortDate(r.check_out, true)} · {paxOn(r, today())} PAX</p>
+        <p>Vinculada a la reserva #{original ? split.child_id : split.source_id} desde el {shortDate(split.day, true)}.</p>
+        <ul>{r.guests.filter((guest) => !original || !split.guest_ids.includes(guest.id)).map((guest) =>
+          <li key={guest.id}>{guest.name}</li>)}</ul>
+        <div className="modal-actions">
+          {onOpenFolio && !saved && <button type="button" className="button secondary" onClick={() => onOpenFolio(r)}>Abrir hoja de consumo</button>}
+          {(saved || r.status === "in_house" || (r.status === "checked_out" && r.check_out >= today())) &&
+            <button type="button" className="button primary" disabled={busy} onClick={() => void updateLinkedDeparture()}>
+              {saved ? "Actualizar vista" : r.status === "in_house" ? "Registrar salida" : "Revertir salida"}
+            </button>}
+        </div>
+      </div>
+    </Modal>;
+  }
 
   return (
     <Modal title={splitPlan && r ? `Separar hojas · Reserva #${r.id}` : addingGuest ? "Ampliar huéspedes" : r ? `Reserva${group ? " de grupo" : ""} #${r.id}` : "Nueva reserva"}
@@ -545,6 +639,10 @@ export function ReservationForm({
           {onOpenFolio && !splitGroup && <div className="row-actions">
             <button type="button" className="button secondary compact" disabled={busy}
               onClick={() => onOpenFolio(r)}><Icon name="receipt" size={15} /> {group ? "Abrir hoja del grupo" : "Ver hojas de consumo"}</button>
+          </div>}
+          {canSplitStay(r) && <div className="row-actions">
+            <button type="button" className="button secondary compact" disabled={busy}
+              onClick={() => setSeparatingStay(true)}><Icon name="users" size={16} /> Separar huéspedes y cuenta</button>
           </div>}
         </>}
         {group && <label>Hojas de consumo del grupo

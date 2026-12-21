@@ -25,10 +25,10 @@ Usar React + TypeScript en frontend y JavaScript ESM en backend. Mantener SQL pa
 - Cruce si `existente.entrada < nueva.salida && existente.salida > nueva.entrada`. Las reservas canceladas no bloquean; las salidas conservan su historial de fechas.
 - Validación, asignaciones, huéspedes, hojas y auditoría deben persistir en una misma transacción SQLite. No separar comprobación de disponibilidad y escritura por `await`.
 - No duplicar hojas al editar ni borrar el historial al cancelar, inhabilitar usuarios o plataformas.
-- PAX y modalidad de hoja son inmutables salvo la separación explícita de la hoja conjunta de un grupo. Al separar se conserva la tarifa base total y se asigna cada consumo a un cuarto junto con sus abonos. Una hoja con abonos de hospedaje vigentes requiere conciliación previa.
+- PAX y modalidad de hoja se conservan en la reserva original. La separación por habitación de una reserva de grupo conserva la tarifa base total y valida los abonos de hospedaje. La división de una estadía de un cuarto crea una reserva vinculada desde la noche elegida, conserva el historial y aplica el crédito manual mediante un traspaso interno que deja intacto el ingreso de caja.
 - Dinero en centavos enteros. Gastos de novedades separados de cargos al huésped.
 - Roles siempre revisados en API. Sin credenciales predefinidas, tokens ni bases personales en Git.
-- Escuchar en loopback. No ampliar a LAN sin revisar autenticación, origen, transporte y respaldos.
+- Escuchar en loopback por defecto. El acceso opcional por Radmin VPN usa un listener en la IPv4 del adaptador, una lista de clientes, origen exacto y las reglas habituales de autenticación. No ampliar a otras interfaces sin revisar autenticación, origen, transporte y respaldos.
 
 ## Trabajo con varios agentes
 

@@ -9,7 +9,7 @@ import {
   today,
 } from "./lib/api";
 import type { Data, Draft, Folio, Reservation, User } from "./lib/types";
-import { holdsRooms, occupiedUnits } from "./lib/lodging";
+import { holdsRooms, occupiedUnits, paxOn } from "./lib/lodging";
 import { ErrorBox, Icon, Modal } from "./components/UI";
 import { Calendar } from "./modules/calendar/Calendar";
 import { ReservationForm } from "./modules/reservations/ReservationForm";
@@ -345,7 +345,7 @@ export default function App() {
     .reduce((sum, r) => sum + r.capacity, 0);
   const freeUnits = units.filter((u) => !occupied.has(u.id));
   const free = freeUnits.reduce((sum, u) => sum + u.capacity, 0);
-  const pax = active.reduce((sum, r) => sum + r.pax + r.added_guests.filter((guest) => guest.joined_on <= day).length, 0),
+  const pax = active.reduce((sum, r) => sum + paxOn(r, day), 0),
     pending = data.notes.filter((n) => !n.resolved);
   const arrivals = data.reservations.filter(
     (r) => r.check_in === day && (r.status === "pending" || r.status === "confirmed"),
@@ -554,6 +554,8 @@ export default function App() {
               const places = data.rooms.flatMap((room) => {
                 const relevantDay = day === reservation.check_out ? addDays(day, -1) : day;
                 const assigned = occupiedUnits(reservation, relevantDay, addDays(relevantDay, 1));
+                const split = reservation.partial_stay;
+                if (split?.child_id === reservation.id && split.shared_unit_id) assigned.push(split.shared_unit_id);
                 const units = room.units.filter((unit) => assigned.includes(unit.id));
                 return units.length ? [room.type === "dorm"
                   ? `${room.name} (${units.map((unit) => unit.label).join(", ")})` : room.name] : [];
@@ -564,7 +566,7 @@ export default function App() {
               }}>
                 <span className="summary-guest">
                   <strong>{reservation.guest_name} · #{reservation.id}</strong>
-                  <small>{[...places, `${reservation.pax + reservation.added_guests.filter((guest) => guest.joined_on <= day).length} PAX`].join(" · ")}</small>
+                  <small>{[...places, `${paxOn(reservation, day)} PAX`].join(" · ")}</small>
                   <small>{shortDate(reservation.check_in)} → {shortDate(reservation.check_out)}
                     {summary === "arrivals" && reservation.arrival_time && ` · Llegada prevista ${reservation.arrival_time}`}</small>
                   {reservation.guests.length > 1 && <small>
@@ -603,6 +605,7 @@ export default function App() {
       {editor && (
         <ReservationForm
           data={data}
+          canReverseNoShow={user.role === "superadmin"}
           reservation={editor.reservation}
           draft={editor.draft}
           onOpenFolio={editor.reservation && data.folios.some((folio) => folio.reservation_id === editor.reservation?.id)

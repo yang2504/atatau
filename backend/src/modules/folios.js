@@ -163,6 +163,7 @@ function entries(db, folio, full = 0) {
         detail: folio.joined_on ? "Huésped incorporado" : added.length ? `1 noche · incluye ${added.length} adicional(es)`
           : overrides[day] === undefined ? "1 noche" : "Tarifa específica",
         total_cents: total,
+        base_total_cents: total,
         author: null,
     });
   }
@@ -174,6 +175,8 @@ function entries(db, folio, full = 0) {
     JOIN users u ON u.id=p.user_id WHERE p.folio_id=? ORDER BY p.id`,
     )
     .all(full, folio.id);
+  const credits = new Map(db.prepare("SELECT day,amount_cents FROM folio_split_credit_net WHERE folio_id=?")
+    .all(folio.id).map(({ day, amount_cents }) => [day, amount_cents]));
   return rows
     .sort((a, b) => a.day.localeCompare(b.day))
     .map((row) => {
@@ -181,9 +184,10 @@ function entries(db, folio, full = 0) {
         (p) =>
           p.lodging_day === row.lodging_day && p.service_id === row.service_id,
       );
+      const splitCredit = credits.get(row.lodging_day) ?? 0;
       const paid = matching.reduce(
         (sum, p) => sum + (p.voided ? 0 : p.retained_cents),
-        0,
+        splitCredit,
       );
       const adjustment = matching.reduce((sum, p) => sum + (p.voided ? 0 : p.charge_adjustment_cents), 0);
       return {
@@ -191,10 +195,62 @@ function entries(db, folio, full = 0) {
         total_cents: row.total_cents + adjustment,
         payments: matching,
         paid_cents: paid,
+        split_credit_cents: splitCredit,
         camilo_cents: matching.reduce((sum, p) => sum + (!p.voided && p.method === "A/C CAMILO" ? p.retained_cents : 0), 0),
         balance_cents: row.total_cents + adjustment - paid,
       };
     });
+}
+
+export function lodgingForSplit(db, folioId, day) {
+  return entries(db, findFolio(db, folioId))
+    .filter((row) => row.lodging_day && row.day >= day)
+    .map(({ day, base_total_cents, total_cents, paid_cents, payments }) => {
+      const available = payments.filter((p) => !p.voided && p.method !== "A/C CAMILO" && p.retained_cents > 0);
+      return { day, adjustment_cents: total_cents - base_total_cents, paid_cents, available };
+    });
+}
+
+export function applyLodgingSplit(db, sourceId, targetId, day, end, remainingRate, targetRate, credit, nights) {
+  const minimums = nights.map((night) => Math.max(0, night.paid_cents - (remainingRate + night.adjustment_cents)));
+  const available = nights.map((night) => night.available.reduce((sum, payment) => sum + payment.retained_cents, 0));
+  const minimum = minimums.reduce((sum, amount) => sum + amount, 0);
+  const maximum = Math.min(available.reduce((sum, amount) => sum + amount, 0), [...nightDates(day, end)].length * targetRate);
+  if (minimums.some((required, i) => required > available[i]))
+    fail("La tarifa de origen dejaría abonos sin aplicar. Ajusta la tarifa o concilia esos abonos antes de separar.", 409);
+  if (minimum > maximum)
+    fail("Las tarifas indicadas no permiten aplicar todo el abono existente. Revisa los importes de ambas hojas.", 409);
+  if (credit < minimum || credit > maximum)
+    fail(`El abono a trasladar debe estar entre Bs ${(minimum / 100).toFixed(2)} y Bs ${(maximum / 100).toFixed(2)} para cubrir las hojas sin duplicar ni dejar abonos sin aplicar.`, 409);
+  if (nights.some((night) => remainingRate + night.adjustment_cents < 0))
+    fail("La tarifa de origen es menor que un ajuste previo de hospedaje.", 409);
+  const update = db.prepare(`INSERT INTO reservation_night_rates(reservation_id,day,nightly_cents) VALUES(?,?,?)
+    ON CONFLICT(reservation_id,day) DO UPDATE SET nightly_cents=excluded.nightly_cents`);
+  const targets = [...nightDates(day, end)].map((day) => ({ day, remaining: targetRate }));
+  const insert = db.prepare(`INSERT INTO folio_split_credits(source_payment_id,target_folio_id,target_day,amount_cents)
+    VALUES(?,?,?,?) ON CONFLICT(source_payment_id,target_folio_id,target_day)
+    DO UPDATE SET amount_cents=amount_cents+excluded.amount_cents`);
+  let extra = credit - minimum;
+  let targetIndex = 0;
+  for (const [i, night] of nights.entries()) {
+    const optional = Math.min(extra, available[i] - minimums[i]);
+    extra -= optional;
+    let take = minimums[i] + optional;
+    for (const payment of night.available) {
+      if (take === 0) break;
+      let applied = Math.min(take, payment.retained_cents);
+      take -= applied;
+      while (applied > 0) {
+        const target = targets[targetIndex];
+        const amount = Math.min(applied, target.remaining);
+        insert.run(payment.id, targetId, target.day, amount);
+        applied -= amount;
+        target.remaining -= amount;
+        if (target.remaining === 0) targetIndex++;
+      }
+    }
+  }
+  for (const target of targets) update.run(sourceId, target.day, remainingRate);
 }
 
 export function createRoomFolios(db, reservationId, rates, user) {
@@ -235,7 +291,8 @@ export function setNightlyRates(db, reservation, start, end, rate) {
   for (const day of nightDates(start, end)) {
     const extra = extras.reduce((sum, guest) => sum + (guest.joined_on <= day ? guest.nightly_cents : 0), 0);
     if (rate + extra > MAX_NIGHTLY_CENTS) fail("El total por noche supera el importe permitido.");
-    if (paid.some(({ lodging, row }) => row.lodging_day === day && row.paid_cents > lodging(day, rate).total))
+    if (paid.some(({ lodging, row }) => row.lodging_day === day &&
+        row.paid_cents > lodging(day, rate).total + row.total_cents - row.base_total_cents))
       fail(`La tarifa del ${day} quedaría por debajo de lo abonado. Registra primero el reembolso correspondiente.`, 409);
     update.run(reservation.id, day, rate);
   }
@@ -386,7 +443,8 @@ export function folioModule(db) {
       FROM (${folioQuery}) listed
       LEFT JOIN rooms room ON room.id=COALESCE(listed.assigned_room_id,(
         SELECT u.room_id FROM units u WHERE u.id=COALESCE(listed.extra_unit_id,
-          (SELECT a.unit_id FROM allocations a WHERE a.reservation_id=listed.reservation_id LIMIT 1))
+          (SELECT a.unit_id FROM allocations a WHERE a.reservation_id=listed.reservation_id LIMIT 1),
+          (SELECT sp.shared_unit_id FROM reservation_splits sp WHERE sp.child_id=listed.reservation_id))
       ))
       WHERE listed.status<>'pending' OR EXISTS (
         SELECT 1 FROM allocations a WHERE a.reservation_id=listed.reservation_id AND a.pax IS NOT NULL
@@ -523,6 +581,7 @@ export function folioModule(db) {
     const paymentId = integer(Number(req.params.paymentId), "Abono");
     transaction(db, () => {
       activePayment(db, folioId, paymentId, group);
+      checkSplitCredit(paymentId, group);
       checkRefunds(paymentId);
       const before = paymentSnapshot(db, paymentId, group);
       db.prepare(group
@@ -537,6 +596,7 @@ export function folioModule(db) {
     const paymentId = integer(Number(req.params.paymentId), "Abono");
     const id = transaction(db, () => {
       const payment = activePayment(db, folioId, paymentId, group);
+      checkSplitCredit(paymentId, group);
       checkRefunds(paymentId);
       const before = paymentSnapshot(db, paymentId, group);
       if (before.charge_adjustment_cents) fail("Para corregir este cobro con un cargo redondeado, anúlalo y vuelve a registrarlo.", 409);
@@ -587,6 +647,11 @@ export function folioModule(db) {
     if (db.prepare("SELECT 1 FROM folio_refunds WHERE payment_id=? LIMIT 1").get(paymentId))
       fail("El cobro ya tiene reembolsos registrados.", 409);
   }
+  function checkSplitCredit(paymentId, group) {
+    if (db.prepare(`SELECT 1 FROM folio_split_credits c JOIN folio_payments p ON p.id=c.source_payment_id
+      WHERE p.${group ? "group_id" : "id"}=? LIMIT 1`).get(paymentId))
+      fail("Este cobro tiene un abono aplicado a una hoja vinculada. Su conciliación requiere revisar ambas hojas.", 409);
+  }
   function refundPayment(req, res, group) {
     const folioId = integer(Number(req.params.id), "Hoja");
     const paymentId = integer(Number(req.params.paymentId), "Abono");
@@ -596,9 +661,11 @@ export function folioModule(db) {
       const payment = activePayment(db, folioId, paymentId, group);
       if (payment.method === "A/C CAMILO")
         fail("Este importe está a cargo de Camilo y no se recibió en caja. Corrige el registro o solicita su anulación.", 409);
-      const payments = db.prepare(`SELECT id,retained_cents FROM folio_payment_balances
-        WHERE ${group ? "group_id" : "id"}=? AND voided=0 AND retained_cents>0 ORDER BY id DESC`).all(paymentId);
-      const available = payments.reduce((sum, item) => sum + item.retained_cents, 0);
+      const payments = db.prepare(`SELECT p.id,p.retained_cents-COALESCE((
+        SELECT SUM(c.amount_cents) FROM folio_split_credits c WHERE c.source_payment_id=p.id),0) AS refundable
+        FROM folio_payment_balances p WHERE p.${group ? "group_id" : "id"}=? AND p.voided=0 ORDER BY p.id DESC`)
+        .all(paymentId).filter((item) => item.refundable > 0);
+      const available = payments.reduce((sum, item) => sum + item.refundable, 0);
       if (amount > available) fail("El reembolso supera lo que queda del cobro.", 409);
       const day = localDay();
       const turnId = turnFor(db, req.user);
@@ -608,7 +675,7 @@ export function folioModule(db) {
       const insert = db.prepare("INSERT INTO folio_refund_allocations(refund_id,payment_id,amount_cents) VALUES(?,?,?)");
       let remaining = amount;
       for (const item of payments) {
-        const applied = Math.min(remaining, item.retained_cents);
+        const applied = Math.min(remaining, item.refundable);
         insert.run(refundId, item.id, applied);
         remaining -= applied;
         if (!remaining) break;

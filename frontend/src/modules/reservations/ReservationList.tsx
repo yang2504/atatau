@@ -2,6 +2,7 @@ import { useRef, useState } from "react";
 import { Empty, Icon } from "../../components/UI";
 import { daysBetween, shortDate, statusNames } from "../../lib/api";
 import { nameMatches, reservationMatches } from "../../lib/guestSearch";
+import { paxOn } from "../../lib/lodging";
 import type { Reservation, Room } from "../../lib/types";
 
 const pageSize = 10;
@@ -93,16 +94,19 @@ export function ReservationList({ reservations, rooms, day, onEdit }: {
             const occupancy = reservation.status === "in_house" && arrival <= day && day < departure
               ? reservation.occupancy.filter((span) => span.starts_on <= day && day < span.ends_on) : reservation.occupancy;
             const unitIds = new Set(occupancy.map((span) => span.unit_id));
+            const split = reservation.partial_stay;
+            if (split?.child_id === reservation.id && split.shared_unit_id) unitIds.add(split.shared_unit_id);
             return <tr key={reservation.id} role="row">
               <td role="cell" className="reservation-list-guest">
                 <strong>{reservation.guest_name}</strong>
                 <small className="cell-sub">{assignments.length ? "Grupo" : "Reserva"} #{reservation.id}</small>
+                {split && <small className="cell-sub">Vinculada a #{split.child_id === reservation.id ? split.source_id : split.child_id}</small>}
                 <small className="cell-sub">{reservation.platform_name}</small>
               </td>
               <td role="cell" className="reservation-list-stay">
                 <span className="reservation-list-mobile-label">Estadía</span>
                 <span>{shortDate(arrival, true)} → {shortDate(departure, true)}</span>
-                <small className="cell-sub">{nights} {nights === 1 ? "noche" : "noches"} · {reservation.pax + reservation.added_guests.length} PAX</small>
+                <small className="cell-sub">{nights} {nights === 1 ? "noche" : "noches"} · {paxOn(reservation, day)} PAX</small>
                 <small className="cell-sub">{reservation.breakfast ? "Con desayuno" : "Sin desayuno"}</small>
               </td>
               <td role="cell" className="reservation-list-rooms">

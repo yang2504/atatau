@@ -47,8 +47,11 @@ const ledger = (where) => `${ledgerRows}
 SELECT ledger.source,ledger.id,ledger.day,ledger.kind,ledger.detail,ledger.base_cents,
   ledger.surcharge_cents,ledger.method,ledger.voided,ledger.cash_box,
   reservation.id AS reservation_id,
-  (${places.replace("WHERE oc.reservation_id=reservation.id",
-    "WHERE oc.reservation_id=reservation.id AND (charged_folio.assigned_room_id IS NULL OR rm.id=charged_folio.assigned_room_id)")}) AS accommodation,
+  COALESCE((${places.replace("WHERE oc.reservation_id=reservation.id",
+    "WHERE oc.reservation_id=reservation.id AND (charged_folio.assigned_room_id IS NULL OR rm.id=charged_folio.assigned_room_id)")}),(
+      SELECT rm.name FROM reservation_splits sp JOIN units u ON u.id=sp.shared_unit_id
+      JOIN rooms rm ON rm.id=u.room_id WHERE sp.child_id=reservation.id
+  )) AS accommodation,
   d.foreign_cents,d.scaled_rate,d.converted_cents,d.agreed_cents,d.change_cents,d.change_box,
   ledger.base_cents AS cash_cents,
   CASE WHEN ledger.method='Efectivo' THEN ledger.base_cents ELSE 0 END AS physical_cents,

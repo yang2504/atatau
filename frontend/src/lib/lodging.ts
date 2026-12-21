@@ -11,6 +11,12 @@ export function occupiedUnits(reservation: Reservation, start: string, end: stri
     .map((span) => span.unit_id))];
 }
 
+export function paxOn(reservation: Reservation, day: string) {
+  const split = reservation.partial_stay;
+  const separated = split?.source_id === reservation.id && split.day <= day ? split.guest_ids.length : 0;
+  return reservation.pax - separated + reservation.added_guests.filter((guest) => guest.joined_on <= day).length;
+}
+
 export function normalRoomRate(room: Room | undefined, pax: number, breakfast: number) {
   return room?.guest_rates.find((rate) => rate.pax === pax && rate.breakfast === breakfast)
     ?? room?.rates.find((rate) => rate.platform_id === 1);
