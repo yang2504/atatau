@@ -101,6 +101,7 @@ export function userModule(db) {
   router.get("/status", (req, res) => {
     const user = current(req);
     res.json({
+      radmin: res.locals.radmin === true,
       setupRequired: !db.prepare("SELECT id FROM users LIMIT 1").get(),
       user: user ? safe(user) : null,
     });

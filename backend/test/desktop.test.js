@@ -13,7 +13,7 @@ test("el inicio de escritorio cierra SQLite sin perder movimientos ni reiniciar 
   const directory = await mkdtemp(join(tmpdir(), "atatau-desktop-test-"));
   const path = join(directory, "qa.sqlite");
   const child = spawn(process.execPath, [fileURLToPath(new URL("../src/server.js", import.meta.url)), "--desktop"],
-    { env: { ...process.env, ATATAU_DB: path }, stdio: ["pipe", "pipe", "pipe"] });
+    { env: { ...process.env, LOCALAPPDATA: directory, ATATAU_DB: path }, stdio: ["pipe", "pipe", "pipe"] });
   const exited = once(child, "exit");
   let error = "";
   child.stderr.on("data", (chunk) => { error += chunk; });

@@ -75,9 +75,11 @@ const blank: Data = {
 
 function Auth({
   setup,
+  radmin,
   onLogin,
 }: {
   setup: boolean;
+  radmin: boolean;
   onLogin: (user: User) => void;
 }) {
   const [error, setError] = useState(""),
@@ -130,7 +132,7 @@ function Auth({
           </div>
         </div>
         <small>
-          Hecho para trabajar en tu equipo · Sin conexión a internet
+          {radmin ? "Radmin VPN · Datos en la PC de recepción" : "Hecho para trabajar en tu equipo · Sin conexión a internet"}
         </small>
       </section>
       <section className="auth-form">
@@ -139,11 +141,14 @@ function Auth({
           {setup ? "Preparemos tu recepción" : "Qué bueno verte de nuevo"}
         </h2>
         <p className="muted">
-          {setup
+          {radmin && setup
+            ? "Crea la primera cuenta desde la computadora de recepción."
+            : setup
             ? "Crea el primer superadministrador para comenzar."
+            : radmin ? "Inicia sesión con tu cuenta de Atatau para trabajar con los datos de recepción."
             : "Inicia sesión para organizar el día."}
         </p>
-        <form className="form-stack" onSubmit={submit}>
+        {!(radmin && setup) && <form className="form-stack" onSubmit={submit}>
           <ErrorBox message={error} />
           {setup && (
             <label>
@@ -188,7 +193,7 @@ function Auth({
             {busy ? "Un momento…" : setup ? "Comenzar" : "Entrar a recepción"}
             <Icon name="arrow" size={18} />
           </button>
-        </form>
+        </form>}
       </section>
     </main>
   );
@@ -196,6 +201,7 @@ function Auth({
 
 export default function App() {
   const [user, setUser] = useState<User | null>(null),
+    [radmin, setRadmin] = useState(false),
     [setup, setSetup] = useState(false),
     [loading, setLoading] = useState(true);
   const [data, setData] = useState<Data>(blank),
@@ -225,8 +231,9 @@ export default function App() {
     setData({ rooms, reservations, platforms, notes, folios, lodgingExchangeRate: exchange.scaled_rate });
   }, []);
   useEffect(() => {
-    void api<{ setupRequired: boolean; user: User | null }>("/auth/status")
+    void api<{ setupRequired: boolean; radmin: boolean; user: User | null }>("/auth/status")
       .then((s) => {
+        setRadmin(s.radmin);
         setSetup(s.setupRequired);
         setUser(s.user);
       })
@@ -331,6 +338,7 @@ export default function App() {
         <ErrorBox message={error} />
         <Auth
           setup={setup}
+          radmin={radmin}
           onLogin={(u) => {
             setUser(u);
             setSetup(false);
@@ -407,7 +415,8 @@ export default function App() {
         <div className="sidebar-bottom">
           <div className="local-indicator">
             <i />
-            Operación local<small>Tus datos, en este equipo</small>
+            {radmin ? <>Radmin VPN<small>Datos en recepción</small></>
+              : <>Operación local<small>Tus datos, en este equipo</small></>}
           </div>
           <div className="user-panel">
             <span className="avatar">

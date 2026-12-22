@@ -1,6 +1,6 @@
 # Hostel Atatau
 
-Versión **v1.27.3** · 21 de diciembre de 2026. El ZIP de Windows incluye `VERSION.txt` para identificar la versión instalada.
+Versión **v1.28.0** · 22 de diciembre de 2026. El ZIP de Windows incluye `VERSION.txt` para identificar la versión instalada.
 
 Sistema web local para recepción. **Primera base funcional**, con React + TypeScript + Vite en `frontend/` y Node.js + Express + SQLite en `backend/`. Los datos se guardan en un archivo local; no se usa ningún servicio externo para operar.
 
@@ -20,26 +20,17 @@ Si vas a trasladar una base de desarrollo, detén las dos instancias y copia el 
 
 ## Consultar y operar desde casa por Radmin VPN
 
-Instala Radmin VPN en la PC de recepción y en las dos computadoras de las administradoras. Crea una red privada e incorpora los tres equipos. La base y Atatau siguen en recepción. Cada administradora inicia sesión en el navegador con su propia cuenta y conserva los permisos habituales de su rol, incluidos los cambios de caja que ese rol permite. [Cómo crear y unirse a una red de Radmin](https://www.radmin-vpn.com/help/)
+**En recepción, una sola vez.** Instala Radmin VPN y conecta la PC únicamente a la red privada del hostel. Atatau reconoce el adaptador de Radmin y las direcciones de la VPN, pero no distingue los nombres de las redes. Cualquier equipo que pueda llegar a recepción por Radmin podrá ver el inicio de sesión. Para consultar o registrar datos se exige una cuenta activa con los permisos correspondientes. [Ayuda de Radmin VPN](https://www.radmin-vpn.com/es/help/)
 
-1. Cierra Atatau y copia la carpeta `%LOCALAPPDATA%\HostelAtatau\data` como respaldo. En esa misma cuenta de Windows, guarda `radmin.json` dentro de `%LOCALAPPDATA%\HostelAtatau`, al lado de la carpeta `data`. Sustituye las direcciones del ejemplo por las que muestra Radmin. `host` es la dirección de recepción y `clients` contiene las direcciones de las administradoras.
+1. Si instalas Atatau por primera vez, abre **Atatau.exe** y crea el superadministrador en recepción. Si actualizas una instalación anterior, usa la misma cuenta de Windows y extrae todo el ZIP en una carpeta nueva.
+2. Cierra Atatau desde el icono junto al reloj. Con Radmin conectado, abre **Configurar-Radmin.cmd** junto al nuevo **Atatau.exe**, elige **1** y pulsa Enter. El programa crea una copia de los datos y la configuración anterior en `%LOCALAPPDATA%\HostelAtatau\respaldo-radmin-…`. Acepta la solicitud de administrador de Windows para ajustar el firewall. Anota la dirección que muestra el configurador.
+3. Abre **Atatau.exe** de esa carpeta. Mantén recepción encendida con Atatau y Radmin en ejecución. No se necesita abrir puertos del router ni instalar Radmin Server.
 
-   ```json
-   {
-     "host": "26.10.20.30",
-     "clients": ["26.10.20.31", "26.10.20.32"]
-   }
-   ```
+**En cada computadora remota.** Instala Radmin VPN, únete a la misma red privada, abre la dirección indicada (por ejemplo, `http://26.10.20.30:3001`) e inicia sesión con tu usuario de Atatau. Solo se instala Atatau en recepción. Las consultas y los cambios usan la base de recepción. No hace falta registrar las IP de los equipos remotos ni repetir el configurador al agregar otra computadora.
 
-2. En PowerShell como administrador de Windows, permite TCP 3001 en el adaptador **Radmin VPN** para esas dos direcciones. Sustituye también las tres direcciones del comando. Con esta conexión privada puedes mantener cerrados los puertos entrantes del router. [Reglas de Windows Firewall](https://learn.microsoft.com/windows/security/operating-system-security/network-security/windows-firewall/rules)
-
-   ```powershell
-   New-NetFirewallRule -DisplayName 'Hostel Atatau por Radmin VPN' -Direction Inbound -Action Allow -Protocol TCP -LocalPort 3001 -InterfaceAlias 'Radmin VPN' -LocalAddress 26.10.20.30 -RemoteAddress 26.10.20.31,26.10.20.32
-   ```
-
-3. Con Radmin conectado, abre **Atatau.exe** en recepción. En las computadoras de casa abre `http://26.10.20.30:3001` usando la IP real de recepción. La PC de recepción debe seguir encendida, con Atatau abierto y Radmin conectado. La primera configuración de cuentas se hace en recepción. El navegador usa HTTP dentro del túnel cifrado de Radmin. [Cifrado de Radmin VPN](https://www.radmin-vpn.com/security/)
-
-Si cambia una IP de Radmin, actualiza `radmin.json` y la regla de firewall, y reinicia Atatau. Para comprobar el arranque, cierra **Atatau.exe** y usa **Iniciar-Atatau.cmd**. La consola indica la dirección de Radmin habilitada o el motivo por el que el acceso quedó desactivado. Para volver al acceso solo local, retira `radmin.json` de esa carpeta y reinicia Atatau.
+- Si cambia la IP de Radmin de **recepción**, vuelve a ejecutar la opción **1** con Atatau cerrado y comunica la nueva dirección. Si Atatau arrancó antes de conectar Radmin, reinícialo después de conectar la VPN. **Iniciar-Atatau.cmd** permite consultar los avisos de arranque en la consola.
+- Para volver al uso local, cierra Atatau y elige **2** en **Configurar-Radmin.cmd**. Se retira la configuración de acceso remoto y la regla de red creada por este configurador. Las reglas de Windows de instalaciones anteriores se conservan.
+- La actualización por sí sola conserva el modo anterior con IP individuales. La opción **1** lo sustituye por el acceso por red. Para conservar la restricción individual, deja tu `radmin.json` con `host` y `clients` y las reglas de firewall anteriores. El navegador usa HTTP dentro del [túnel cifrado de Radmin](https://www.radmin-vpn.com/es/security/).
 
 ## Desarrollo desde el código fuente
 

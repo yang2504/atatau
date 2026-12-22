@@ -13,6 +13,7 @@ import { bcbRateHandler } from "./modules/bcb.js";
 import { audit, integer } from "./core/validation.js";
 import { transaction } from "./core/database.js";
 import { scanDocument } from "./modules/scanner.js";
+import { allowsRadminClient } from "./core/radmin.js";
 
 export function createApp(db, radmin = null) {
   const app = express();
@@ -26,7 +27,7 @@ export function createApp(db, radmin = null) {
     if (req.path.startsWith("/api")) res.setHeader("Cache-Control", "no-store");
     const changesData = !["GET", "HEAD", "OPTIONS"].includes(req.method);
     if (radmin && req.socket.localAddress === radmin.host) {
-      if (req.headers.host !== vpnAuthority || !radmin.clients.has(req.socket.remoteAddress))
+      if (req.headers.host !== vpnAuthority || !allowsRadminClient(radmin, req.socket.remoteAddress))
         return res.status(403).json({ error: "Equipo no autorizado en la red de Atatau." });
       if (changesData && req.headers.origin !== `http://${vpnAuthority}`)
         return res.status(403).json({ error: "Abre Atatau desde su dirección de Radmin para realizar cambios." });

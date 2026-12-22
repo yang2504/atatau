@@ -1,5 +1,11 @@
 # Cambios y decisiones importantes
 
+## 2026-12-22 — Acceso por Radmin sin registrar cada PC
+
+- La versión 1.28.0 incluye **Configurar-Radmin.cmd** para activar desde recepción el acceso por red y volver al uso local. Detecta la dirección del adaptador, respalda los datos y la configuración anterior, y administra una regla de firewall para TCP 3001. La actualización conserva las listas de clientes anteriores hasta activar el nuevo modo.
+- Las administradoras pueden incorporarse con su cuenta sin cambiar la configuración de recepción al agregar equipos. Quien alcance la dirección por Radmin puede ver el inicio de sesión. Se mantienen los controles de sesión, rol, Host y Origin. Usar únicamente la red privada del hostel en recepción. No requiere migración.
+- Pasaron las 35 pruebas, TypeScript y la compilación. Se probaron ambos modos con conexiones simuladas, el respaldo, la cancelación del permiso y la desactivación. Windows validó la creación de la regla en modo de simulación. En Chrome se registró un egreso de Caja Chica desde una sesión remota simulada y se comprobó en recepción. Se corrigió el indicador de ubicación de los datos. Queda pendiente activar el acceso en recepción y comprobarlo desde otra PC de la red real.
+
 ## 2026-12-21 — PAX y hojas de consumo en privadas compartidas
 
 - La asignación física única ocultaba a las personas trasladadas. El calendario, Habitaciones y el detalle de la reserva ahora muestran el PAX de la privada por noche, con las fechas de cada cuenta. Se conserva la ocupación exclusiva para reservas nuevas.

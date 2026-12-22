@@ -39,6 +39,8 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Falló la creación de Atatau.exe.' }
     Get-Content -LiteralPath scripts/windows/Iniciar-Atatau.cmd |
         Set-Content -LiteralPath "$stage/Iniciar-Atatau.cmd" -Encoding Ascii
+    Get-Content -LiteralPath scripts/windows/Configurar-Radmin.cmd |
+        Set-Content -LiteralPath "$stage/Configurar-Radmin.cmd" -Encoding Ascii
     Push-Location $stage
     try {
         npm ci --omit=dev --workspace backend --include-workspace-root=false
