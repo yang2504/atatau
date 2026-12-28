@@ -1,5 +1,12 @@
 # Cambios y decisiones importantes
 
+## 2026-12-28 — v1.29.0 · Resumen desplegable, avisos y lectura de reservas grandes
+
+- El calendario conserva los cuatro contadores en una barra. Las tarjetas se despliegan al pasar el mouse, con teclado o al tocar el título. Se resaltan en ámbar las llegadas y salidas pendientes sin revisar, también en el detalle. Abrir cada lista registra la revisión en ese navegador por usuario y día de Bolivia. Se distinguen las reservas por identificador para avisar aunque el total se mantenga. PAX asignados y plazas libres indican cambios en verde.
+- Para recoger cambios de otros equipos, el calendario visible se actualiza cada minuto y al regresar, sin interrumpir los diálogos abiertos. Se conserva el cálculo de ocupación. No hay cambios de esquema.
+- Se reforzó el contraste del texto, controles y estados. Se ajustó la cuadrícula para aprovechar el ancho disponible, con acciones compactas en estadías cortas. Las tablas permiten varias líneas y el listado de hojas se reorganiza en pantallas angostas para que un grupo grande no empuje el botón de apertura fuera de la vista.
+- Pasaron `npm test` (35 pruebas de backend y 3 de avisos), `npm run check` y `npm run build`. En Chrome con SQLite temporal se probaron mouse, teclado, toque, recarga y una nueva llegada, además de una reserva de 22 PAX en siete habitaciones. A 1280 y 1366 px caben los 14 días. A 1920 px caben 21. Con menos espacio la cuadrícula admite desplazamiento interno. Se revisaron las hojas y el editor hasta 390 px. Pendiente comprobar el resultado con el zoom y la pantalla de recepción.
+
 ## 2026-12-22 — Acceso por Radmin sin registrar cada PC
 
 - La versión 1.28.0 incluye **Configurar-Radmin.cmd** para activar desde recepción el acceso por red y volver al uso local. Detecta la dirección del adaptador, respalda los datos y la configuración anterior, y administra una regla de firewall para TCP 3001. La actualización conserva las listas de clientes anteriores hasta activar el nuevo modo.

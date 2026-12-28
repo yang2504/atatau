@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useState, type FormEvent } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import {
   api,
   addDays,
@@ -11,6 +11,8 @@ import {
 import type { Data, Draft, Folio, Reservation, User } from "./lib/types";
 import { holdsRooms, occupiedUnits, paxOn } from "./lib/lodging";
 import { ErrorBox, Icon, Modal } from "./components/UI";
+import { DailySummary, summaryTitle } from "./modules/calendar/DailySummary";
+import type { SummaryKey } from "./modules/calendar/summaryAlerts";
 import { Calendar } from "./modules/calendar/Calendar";
 import { ReservationForm } from "./modules/reservations/ReservationForm";
 import { ReservationList } from "./modules/reservations/ReservationList";
@@ -211,15 +213,16 @@ export default function App() {
   const [selectedFolio, setSelectedFolio] = useState<Folio | null>(null);
   const [roomDate, setRoomDate] = useState<RoomDate | null>(null);
   const [folioReservation, setFolioReservation] = useState<Reservation | null>(null);
-  const [summary, setSummary] = useState<"pax" | "free" | "arrivals" | "departures" | null>(null);
-  const [calendarExpanded, setCalendarExpanded] = useState(false);
+  const [summary, setSummary] = useState<{ key: SummaryKey; unread: string[] } | null>(null);
+  const revision = useRef(0);
   const [extending, setExtending] = useState<Reservation | null>(null);
   const [moving, setMoving] = useState<{ reservation: Reservation; extend: boolean } | null>(null);
   const [editor, setEditor] = useState<{
     reservation?: Reservation;
     draft?: Draft;
   } | null>(null);
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async (background?: AbortSignal) => {
+    const request = background ? revision.current : ++revision.current;
     const [rooms, reservations, platforms, notes, folios, exchange] = await Promise.all([
       api<Data["rooms"]>("/rooms"),
       api<Data["reservations"]>("/reservations"),
@@ -228,6 +231,7 @@ export default function App() {
       api<Data["folios"]>("/folios"),
       api<{ scaled_rate: number | null }>("/lodging-exchange-rate"),
     ]);
+    if (revision.current !== request || (background && (background.aborted || document.querySelector("dialog[open]")))) return;
     setData({ rooms, reservations, platforms, notes, folios, lodgingExchangeRate: exchange.scaled_rate });
   }, []);
   useEffect(() => {
@@ -254,6 +258,26 @@ export default function App() {
     }, 30_000);
     return () => window.clearInterval(timer);
   }, [user, refresh]);
+  useEffect(() => {
+    if (!user || page !== "calendar") return;
+    const controller = new AbortController();
+    let busy = false;
+    function sync() {
+      if (busy || document.hidden || document.querySelector("dialog[open]")) return;
+      busy = true;
+      void refresh(controller.signal).catch((error) => {
+        if (!controller.signal.aborted) setError(error.message);
+      }).finally(() => { busy = false; });
+    }
+    if (data !== blank) sync();
+    const timer = window.setInterval(sync, 60_000);
+    document.addEventListener("visibilitychange", sync);
+    return () => {
+      controller.abort();
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", sync);
+    };
+  }, [page, user, refresh]);
   useEffect(() => {
     if (!user || page !== "notes") return;
     let active = true;
@@ -317,6 +341,7 @@ export default function App() {
   async function logout() {
     try {
       await api("/auth/logout", {});
+      revision.current++;
       setUser(null);
       setData(blank);
       setPage("calendar");
@@ -368,11 +393,7 @@ export default function App() {
   const departures = data.reservations.filter(
     (r) => r.check_out === day && r.status === "in_house",
   );
-  const summaryTitle = {
-    pax: "PAX asignados hoy", free: "Plazas disponibles",
-    arrivals: "Llegadas pendientes", departures: "Salidas pendientes",
-  };
-  const summaryReservations = summary === "arrivals" ? arrivals : summary === "departures" ? departures : active;
+  const summaryReservations = summary?.key === "arrivals" ? arrivals : summary?.key === "departures" ? departures : active;
   const section = sections.find((section) => section.pages.some(([key]) => key === page))!;
   const [, title, pageIcon] = section.pages.find(([key]) => key === page)!;
   return (
@@ -479,40 +500,16 @@ export default function App() {
           <ErrorBox message={error} />
           {page === "calendar" && (
             <>
-              <div className="stats" id="calendar-summary" hidden={calendarExpanded}>
-                <Stat
-                  label={summaryTitle.pax}
-                  value={String(pax)}
-                  detail={`de ${capacity} plazas totales`}
-                  icon="users"
-                  onClick={() => setSummary("pax")}
-                />
-                <Stat
-                  label={summaryTitle.free}
-                  value={String(free)}
-                  detail="para reservar esta noche"
-                  icon="bed"
-                  onClick={() => setSummary("free")}
-                />
-                <Stat
-                  label={summaryTitle.arrivals}
-                  value={String(arrivals.length).padStart(2, "0")}
-                  detail="reservas para hoy"
-                  icon="arrival"
-                  onClick={() => setSummary("arrivals")}
-                />
-                <Stat
-                  label={summaryTitle.departures}
-                  value={String(departures.length).padStart(2, "0")}
-                  detail="reservas para hoy"
-                  icon="logout"
-                  onClick={() => setSummary("departures")}
-                />
-              </div>
+              {data !== blank && <DailySummary key={`${user.id}-${day}`} day={day} userId={user.id}
+                pax={pax} free={free} capacity={capacity} onOpen={setSummary}
+                items={{
+                  pax: active.map((r) => `${r.id}-${r.status}-${paxOn(r, day)}`),
+                  free: freeUnits.map((unit) => `${unit.id}-${unit.capacity}`),
+                  arrivals: arrivals.map((r) => String(r.id)),
+                  departures: departures.map((r) => String(r.id)),
+                }} />}
               <Calendar
                 data={data}
-                expanded={calendarExpanded}
-                onToggleExpanded={() => setCalendarExpanded((current) => !current)}
                 onNew={() => setEditor({})}
                 onCreate={(draft) => setEditor({ draft })}
                 onEdit={(reservation) => setEditor({ reservation })}
@@ -554,9 +551,9 @@ export default function App() {
           </footer>
         </div>
       </main>
-      {summary && <Modal title={summaryTitle[summary]} onClose={() => setSummary(null)}>
+      {summary && <Modal title={summaryTitle[summary.key]} onClose={() => setSummary(null)}>
         <p className="summary-date">{shortDate(day, true)}</p>
-        {summary === "free" ? freeUnits.length ? (
+        {summary.key === "free" ? freeUnits.length ? (
           <ul className="summary-places">
             {freeUnits.map((unit) => {
               const room = data.rooms.find((item) => item.id === unit.room_id);
@@ -576,15 +573,16 @@ export default function App() {
                 return units.length ? [room.type === "dorm"
                   ? `${room.name} (${units.map((unit) => unit.label).join(", ")})` : room.name] : [];
               });
-              return <button type="button" key={reservation.id} onClick={() => {
+              const unread = summary.unread.includes(String(reservation.id));
+              return <button type="button" key={reservation.id} className={unread ? "new-pending" : ""} onClick={() => {
                 setSummary(null);
                 setEditor({ reservation });
               }}>
                 <span className="summary-guest">
-                  <strong>{reservation.guest_name} · #{reservation.id}</strong>
+                  <strong>{unread && <span className="summary-badge">Nueva</span>} {reservation.guest_name} · #{reservation.id}</strong>
                   <small>{[...places, `${paxOn(reservation, day)} PAX`].join(" · ")}</small>
                   <small>{shortDate(reservation.check_in)} → {shortDate(reservation.check_out)}
-                    {summary === "arrivals" && reservation.arrival_time && ` · Llegada prevista ${reservation.arrival_time}`}</small>
+                    {summary.key === "arrivals" && reservation.arrival_time && ` · Llegada prevista ${reservation.arrival_time}`}</small>
                   {reservation.guests.length > 1 && <small>
                     Huéspedes · {reservation.guests.map((guest) => guest.name).join(", ")}
                   </small>}
@@ -655,31 +653,5 @@ export default function App() {
       />}
       {moving && <MoveStay {...moving} data={data} onSaved={onSaved} onClose={() => setMoving(null)} />}
     </div>
-  );
-}
-function Stat({
-  label,
-  value,
-  detail,
-  icon,
-  onClick,
-}: {
-  label: string;
-  value: string;
-  detail: string;
-  icon: string;
-  onClick: () => void;
-}) {
-  return (
-    <button type="button" className="panel metric-card stat" onClick={onClick} aria-haspopup="dialog">
-      <span className="metric-icon stat-icon">
-        <Icon name={icon} size={24} />
-      </span>
-      <span className="stat-copy">
-        <span className="metric-label">{label}</span>
-        <strong className="metric-value">{value}</strong>
-        <small>{detail}</small>
-      </span>
-    </button>
   );
 }

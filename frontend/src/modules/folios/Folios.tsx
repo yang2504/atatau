@@ -50,7 +50,7 @@ export function Folios({
     setType(next);
   }
   return (
-    <section className="panel">
+    <section className="panel folio-list">
       <div className="section-toolbar folio-toolbar">
         <div>
           <h2>Hojas de consumo</h2>
@@ -109,7 +109,7 @@ export function Folios({
         </Empty>
       ) : (
         <div className="table-scroll">
-          <table>
+          <table role="table" aria-label="Hojas de consumo">
             <thead>
               <tr>
                 <th>Cuenta</th>
@@ -130,8 +130,8 @@ export function Folios({
                       Hoja #{f.id} · Reserva #{f.reservation_id} · {f.assigned_room_id !== null ? "Cuenta por habitación" : f.folio_mode === "shared" ? "Cuenta del grupo" : "Individual"}
                     </small>
                   </td>
-                  <td>{folioRooms(f).map((room) => room.name).join(" · ") || f.room_name || "Sin asignación"}</td>
-                  <td>
+                  <td data-label="Habitación">{folioRooms(f).map((room) => room.name).join(" · ") || f.room_name || "Sin asignación"}</td>
+                  <td data-label="Estadía">
                     {shortDate(f.joined_on ?? f.check_in, true)} → {shortDate(f.check_out, true)}
                   </td>
                   <td>

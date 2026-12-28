@@ -1,6 +1,6 @@
 # Hostel Atatau
 
-Versión **v1.28.0** · 22 de diciembre de 2026. El ZIP de Windows incluye `VERSION.txt` para identificar la versión instalada.
+Versión **v1.29.0** · 28 de diciembre de 2026. El ZIP de Windows incluye `VERSION.txt` para identificar la versión instalada.
 
 Sistema web local para recepción. **Primera base funcional**, con React + TypeScript + Vite en `frontend/` y Node.js + Express + SQLite en `backend/`. Los datos se guardan en un archivo local; no se usa ningún servicio externo para operar.
 
@@ -67,10 +67,13 @@ Para generar el paquete de Windows desde el código, instala las dependencias co
 - En la vista de 21 días, los nombres de huéspedes se distribuyen en varias líneas. En reservas que ocupan una o dos columnas, los accesos a la hoja de consumo y a alargar estadía pasan debajo del nombre. Puedes abrir la reserva para consultar el nombre completo.
 - Al elegir **Tarjeta**, el desglose distingue el total a cobrar, el importe que ingresa en caja y la comisión del 5 %.
 - La cuadrícula ocupa el espacio disponible y se desplaza por separado, con las fechas y los nombres de habitación visibles al recorrer filas y columnas. Al abrir un modal, el fondo conserva su posición. En ventanas muy pequeñas también puedes desplazar la página para llegar a los controles.
-- Pulsa **Ampliar** en el calendario para ocultar las tarjetas del resumen y ver más habitaciones a la vez. **Ver resumen** recupera las tarjetas. Los filtros, las fechas y **Nueva reserva** siguen disponibles en ambas vistas.
+- **Resumen de hoy** deja los totales a la vista. Pasa el mouse por la barra para desplegar las tarjetas sobre el calendario. También puedes tocar el título o usar Enter y cerrar con Escape. Cada contador abre directamente su detalle.
+- **Llegadas** y **Salidas** resaltan en ámbar los pendientes de hoy sin revisar. Al abrir la lista verás las reservas nuevas marcadas y el aviso quedará revisado. El contador sigue mostrando el total pendiente. **PAX** y **Libres** indican cambios en verde. Las revisiones se guardan por usuario y día en cada navegador.
+- Con el calendario visible y sin ventanas de edición abiertas, la vista consulta cambios cada minuto y al volver a la pestaña. En pantallas estrechas puedes elegir **7 días**. Las vistas más largas admiten desplazamiento dentro de la cuadrícula.
 - El calendario abre dos días antes de hoy y resalta la columna de hoy. El botón **Hoy** vuelve a esa vista. Busca una habitación por nombre o número y distingue privadas y dormitorios por sus encabezados.
 - El calendario omite el encabezado grande de página y usa columnas y filas compactas para mostrar más fechas y camas. Los nombres de cuartos y camas conservan contraste y negrita. Nueva reserva está junto a los filtros.
 - Las tarjetas de PAX, plazas disponibles, llegadas y salidas del inicio abren el detalle de hoy. Las llegadas incluyen reservas confirmadas y por confirmar. El icono de recibo de una reserva abre su hoja de consumo o permite elegir entre sus hojas individuales.
+- En **Hojas de consumo**, los nombres largos y las habitaciones del grupo se distribuyen en varias líneas. En una pantalla angosta cada cuenta muestra sus datos y el botón **Abrir hoja** en un bloque.
 - Cada reserva muestra las iniciales de quien registró su estado actual con **R** para reserva, **E** para entrada y **S** para salida. Al abrir la reserva o su hoja se ven los responsables de cada etapa. Las salidas anteriores al registro de auditoría pueden aparecer sin responsable.
 - Privadas completas y dormitorios con camas individuales. Administración puede editar el nombre y la capacidad desde **Habitaciones**, además de habilitar e inhabilitar.
 - El calendario muestra las camas libres de cada dormitorio y el total de PAX por noche en cada privada. El día del traslado, los huéspedes pasan a contar en el destino. Al separar cuentas sin cambiar de cuarto, el total de personas se conserva.

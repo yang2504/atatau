@@ -40,8 +40,6 @@ function privateBlocks(nights: Night[]) {
 
 export function Calendar({
   data,
-  expanded,
-  onToggleExpanded,
   onNew,
   onCreate,
   onEdit,
@@ -52,8 +50,6 @@ export function Calendar({
   onRooms,
 }: {
   data: Data;
-  expanded: boolean;
-  onToggleExpanded: () => void;
   onNew: () => void;
   onCreate: (draft: Draft) => void;
   onEdit: (r: Reservation) => void;
@@ -138,7 +134,7 @@ export function Calendar({
         </div>
         <div className="calendar-filters">
         <input type="search" aria-label="Buscar habitación en el calendario"
-          placeholder="Buscar habitación…" value={roomQuery} onChange={(e) => setRoomQuery(e.target.value)} />
+          placeholder="Habitación…" value={roomQuery} onChange={(e) => setRoomQuery(e.target.value)} />
         <select aria-label="Días visibles" value={range} onChange={(e) => setRange(Number(e.target.value))}>
           <option value={7}>7 días</option>
           <option value={14}>14 días</option>
@@ -162,14 +158,6 @@ export function Calendar({
         {rooms.length > 0 && <p className="availability-guide">
           Privadas · PAX por noche. Dormitorios · camas libres / total por día.
         </p>}
-        <button type="button" className="button secondary compact calendar-expand"
-          aria-label={expanded ? "Mostrar resumen" : "Ampliar calendario"}
-          aria-controls="calendar-summary" aria-expanded={!expanded}
-          title={expanded ? "Mostrar resumen" : "Ampliar calendario"}
-          onClick={onToggleExpanded}>
-          <Icon name={expanded ? "shrink" : "expand"} size={17} />
-          <span>{expanded ? "Ver resumen" : "Ampliar"}</span>
-        </button>
       </div>
       {!rooms.length ? (
         <Empty
@@ -344,8 +332,7 @@ export function Calendar({
                               daysBetween(start, span.ends_on),
                             );
                           const visibleNights = days.slice(left, right);
-                          const compact = (range === 21 && visibleNights.length <= 2) ||
-                            (range === 14 && !!night && visibleNights.length === 1);
+                          const compact = visibleNights.length === 1 || (range >= 14 && visibleNights.length === 2);
                           const nightStatus = (r: Reservation, day: string) => {
                             const added = r.added_guests.filter((guest) => guest.joined_on <= day);
                             const base = r.night_rates[day] ?? r.nightly_cents;
