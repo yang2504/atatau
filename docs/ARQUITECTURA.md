@@ -148,6 +148,12 @@ Esquema inicial en `backend/src/core/schema.sql`. Las migraciones usan transacci
 
 Los abonos vigentes bloquean eliminar una fecha pagada en parte o por completo y modificar su tarifa. El API valida el saldo y escribe el abono dentro de una transacción. La comisión de tarjeta se guarda aparte del principal. Caja consulta el importe base en hojas, ventas POP e ingresos manuales. Los reembolsos registran una salida en el turno actual por el medio original y reducen el importe retenido en la hoja. Quedan pendientes el conteo físico para arqueo y la integración real de canales.
 
+## Redondeo de cobros en bolivianos
+
+El servidor recalcula el ajuste en centavos a partir del importe original. Los cobros de reserva, hoja y venta directa del Pub admiten `charge_rounding` con `exact`, `down` o `up`. Por defecto se mantiene el importe exacto. Una hoja solo admite ajuste al cubrir el saldo completo. El ajuste se guarda en `folio_payments.charge_adjustment_cents` y se revierte al anular el pago. En una venta directa, el Pub comprueba el subtotal contra el catálogo antes de redondearlo y guarda la diferencia en auditoría. Los abonos parciales y movimientos libres envían el importe elegido.
+
+En cobros con tarjeta, `card_rounding` opera sobre la suma del principal y el 5 % de comisión. Se valida que el total cubra el principal y se guarda la diferencia en `surcharge_cents`. El efectivo extranjero admite `round_foreign_down` para USD y EUR. Se mantiene `round_usd_down` para clientes anteriores.
+
 ## 2026-11-18 — Operación y correcciones
 
 `PUT /api/reservations/:id` permite a todos los roles autenticados editar, cancelar y reactivar reservas; conserva las reglas de fechas, disponibilidad y pagos. `POST /api/reservations/:id/operation` permite a todos los roles confirmar, registrar llegada/salida y adelantos pendientes. Reconstruye los campos persistidos dentro de la transacción e ignora cambios generales del cuerpo: únicamente aplica la transición y sus cobros. Las rutas de ampliación, incorporación y traslado conservan el acceso diario.

@@ -12,23 +12,21 @@ export function foreignFields(form: FormData, method: string, prefix = "payment"
   const agreed = String(form.get(prefix + "_agreed") ?? "").trim();
   if (agreed && !/^\d{1,7}$/.test(agreed)) throw new Error("Ingresa el equivalente acordado en bolivianos enteros.");
   return {
-    round_usd_down: form.get(prefix + "_round_down") === "yes" || undefined,
+    round_foreign_down: form.get(prefix + "_round_down") === "yes" || undefined,
     foreign_cents: cents(String(form.get(prefix + "_received"))),
     agreed_cents: agreed ? cents(agreed) : undefined,
-    charge_rounding: form.get(prefix + "_charge") ?? undefined,
     change_rounding: form.get(prefix + "_change") ?? undefined,
     scaled_rate: rate,
     change_box: box || null,
   };
 }
 
-export function ForeignPayment({ base, method, prefix = "payment", replacing, canRoundCharge = true }: { base: number; method: string; prefix?: string; replacing?: number; canRoundCharge?: boolean }) {
+export function ForeignPayment({ base: charge, method, prefix = "payment", replacing, adjusted = false }: { base: number; method: string; prefix?: string; replacing?: number; adjusted?: boolean }) {
   const euro = method === "Euros";
   const currency = euro ? "EUR" : "USD";
   const [input, setInput] = useState("");
   const [roundDown, setRoundDown] = useState(false);
   const [agreedText, setAgreedText] = useState("");
-  const [chargeRounding, setChargeRounding] = useState("exact");
   const [changeRounding, setChangeRounding] = useState("exact");
   const [selectedBox, setSelectedBox] = useState<"petty" | "reserve" | "">("");
   const [quote, setQuote] = useState<(NonNullable<BcbRate["lodging_rate"]> & { published_on?: string | null }) | null>(null);
@@ -51,14 +49,10 @@ export function ForeignPayment({ base, method, prefix = "payment", replacing, ca
   }, [replacing, euro]);
   const received = /^\d{1,7}([.,]\d{1,2})?$/.test(input) ? cents(input) : 0;
   const converted = quote ? Math.round(received * quote.scaled_rate / 10000) : 0;
-  const canAdjustCharge = canRoundCharge && base % 100 !== 0;
-  const effectiveChargeRounding = canAdjustCharge ? chargeRounding : "exact";
-  const charge = effectiveChargeRounding === "down" ? Math.floor(base / 100) * 100
-    : effectiveChargeRounding === "up" ? Math.ceil(base / 100) * 100 : base;
   const agreed = /^\d{1,7}$/.test(agreedText) ? cents(agreedText) : converted;
-  const usdFloor = !euro && quote && charge > 0 ? Math.floor(charge * 100 / quote.scaled_rate) : 0;
-  const usdCeil = !euro && quote && charge > 0 ? Math.ceil(charge * 100 / quote.scaled_rate) : 0;
-  const roundedDown = roundDown && usdFloor > 0 && received === usdFloor * 100 && converted < charge;
+  const foreignFloor = quote && charge > 0 ? Math.floor(charge * 100 / quote.scaled_rate) : 0;
+  const foreignCeil = quote && charge > 0 ? Math.ceil(charge * 100 / quote.scaled_rate) : 0;
+  const roundedDown = !adjusted && roundDown && foreignFloor > 0 && received === foreignFloor * 100 && converted < charge;
   const difference = agreed - charge;
   const change = difference <= 0 ? 0 : changeRounding === "up" ? Math.ceil(difference / 100) * 100
     : changeRounding === "down" ? Math.floor(difference / 100) * 100 : difference;
@@ -69,30 +63,23 @@ export function ForeignPayment({ base, method, prefix = "payment", replacing, ca
   const canGiveChange = box === "petty" ? pettyAvailable : box === "reserve" && reserveAvailable;
   return <fieldset className="form-stack"><legend>Pago en {method.toLowerCase()}</legend>
     <label>{method} recibidos ({currency})<input name={prefix + "_received"} inputMode="decimal"
-      value={input} onChange={e => { setInput(e.target.value); setRoundDown(false); }} placeholder="0,00" /></label>
-    {usdCeil > usdFloor && <div className="row-actions" aria-label="Redondear a dólares enteros">
-      <button type="button" className="button secondary compact" disabled={!usdFloor}
-        onClick={() => { setInput(String(usdFloor)); setRoundDown(true); }}>Redondear abajo · USD {usdFloor}</button>
+      value={input} onChange={e => { setInput(e.target.value); setRoundDown(false); setAgreedText(""); }} placeholder="0,00" /></label>
+    {foreignCeil > foreignFloor && <div className="row-actions foreign-rounding" aria-label={`Redondear a ${currency} enteros`}>
+      <button type="button" className="button secondary compact" disabled={!foreignFloor || adjusted}
+        onClick={() => { setInput(String(foreignFloor)); setRoundDown(true); setAgreedText(""); }}>Redondear abajo · {currency} {foreignFloor}</button>
       <button type="button" className="button secondary compact"
-        onClick={() => { setInput(String(usdCeil)); setRoundDown(false); }}>Redondear arriba · USD {usdCeil}</button>
+        onClick={() => { setInput(String(foreignCeil)); setRoundDown(false); setAgreedText(""); }}>Redondear arriba · {currency} {foreignCeil}</button>
     </div>}
-    {canAdjustCharge && <label>Redondear el cargo en Bs
-      <select name={prefix + "_charge"} value={effectiveChargeRounding} onChange={e => setChargeRounding(e.target.value)}>
-        <option value="exact">Importe original · {money(base)}</option>
-        <option value="down" disabled={base < 100}>Hacia abajo · {money(Math.floor(base / 100) * 100)}</option>
-        <option value="up">Hacia arriba · {money(Math.ceil(base / 100) * 100)}</option>
-      </select>
-    </label>}
     {quote && received > 0 && <>
       <label>Equivalente acordado en Bs (opcional)
         <input name={prefix + "_agreed"} inputMode="numeric" value={agreedText}
-          onChange={e => setAgreedText(e.target.value)} placeholder="Importe entero acordado con el huésped" />
+          onChange={e => { setAgreedText(e.target.value); setRoundDown(false); }} placeholder="Importe entero acordado con el huésped" />
       </label>
-      {converted % 100 !== 0 && <div className="row-actions">
+      {converted % 100 !== 0 && <div className="row-actions foreign-rounding">
         <button type="button" className="button secondary compact" disabled={converted < 100}
-          onClick={() => setAgreedText(String(Math.floor(converted / 100)))}>Equivalente abajo · {money(Math.floor(converted / 100) * 100)}</button>
+          onClick={() => { setAgreedText(String(Math.floor(converted / 100))); setRoundDown(false); }}>Equivalente abajo · {money(Math.floor(converted / 100) * 100)}</button>
         <button type="button" className="button secondary compact"
-          onClick={() => setAgreedText(String(Math.ceil(converted / 100)))}>Equivalente arriba · {money(Math.ceil(converted / 100) * 100)}</button>
+          onClick={() => { setAgreedText(String(Math.ceil(converted / 100))); setRoundDown(false); }}>Equivalente arriba · {money(Math.ceil(converted / 100) * 100)}</button>
       </div>}
     </>}
     {difference > 0 && difference % 100 !== 0 && <label>Redondear el vuelto en Bs
@@ -109,8 +96,7 @@ export function ForeignPayment({ base, method, prefix = "payment", replacing, ca
       <small>1 {currency} = {quote.scaled_rate / 10000} Bs · {quote.source === "bcb" ? (quote.published_on ? `BCB · ${shortDate(quote.published_on, true)}` : "BCB") : "Tipo de cambio de respaldo"}</small>
       {received > 0 && <p>Conversión de referencia <strong>{money(converted)}</strong><br />
         {agreed !== converted && <>Equivalente acordado <strong>{money(agreed)}</strong><br /></>}
-        {charge !== base && <>Cargo ajustado <strong>{money(charge)}</strong><br /></>}
-        {difference < 0 ? (roundedDown || agreed !== converted ? `Quedará pendiente ${money(-difference)}` : `Faltan ${money(-difference)}`)
+        {difference < 0 ? (!adjusted && (roundedDown || agreed !== converted) ? `Quedará pendiente ${money(-difference)}` : `Faltan ${money(-difference)}`)
           : <>Cambio a entregar <strong>{money(change)}</strong></>}</p>}
     </>)}</div>
     {received > 0 && change > 0 && funds && <>

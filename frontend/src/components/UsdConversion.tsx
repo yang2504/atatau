@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { api, shortDate } from "../lib/api";
-import { cents, money } from "../lib/money";
+import { RoundInput } from "./Rounding";
+import { cents, money, amountText } from "../lib/money";
 import type { BcbRate } from "../lib/types";
 
 type Props = { onApply: (bolivianos: string) => void };
@@ -40,10 +41,12 @@ function Conversion({ onApply }: Props) {
         <label>Tarifa por noche (USD)<input inputMode="decimal" value={usd} maxLength={10}
           onChange={(e) => setUsd(e.target.value)} /></label>
         <button type="button" className="button secondary" disabled={!result || converted === null || converted > 100_000_000}
-          onClick={() => { if (converted !== null) onApply((converted / 100).toFixed(2)); }}>
+          onClick={() => { if (converted !== null) onApply(amountText(converted)); }}>
           Usar importe en Bs
         </button>
       </div>
+      {converted !== null && converted <= 100_000_000 && <RoundInput base={converted}
+        label="Aplicar tarifa redondeada en Bs" setValue={onApply} />}
       <p className="form-note" role="status">
         {!result ? "Consultando el tipo de cambio oficial del BCB…" : <>
           {official

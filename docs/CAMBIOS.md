@@ -1,5 +1,11 @@
 # Cambios y decisiones importantes
 
+## 2026-12-29 — v1.30.0 · Redondeo opcional en cobros y caja
+
+- Para evitar centavos pendientes al cobrar un saldo completo, recepción puede mantener el importe exacto o elegir el boliviano inferior o superior. Se aplica a reservas, hojas, servicios y ventas directas del Pub. Se conserva el ajuste por cobro y la tarifa original. Los importes enteros se muestran sin decimales.
+- Se añadieron atajos para adelantos, abonos parciales, correcciones, reembolsos, movimientos de caja y tarifas convertidas. Al redondear un abono parcial, se conserva la deuda que aún falta cubrir. Se ampliaron los atajos de moneda extranjera al euro y se separó el redondeo del total con tarjeta para mostrar la comisión efectiva.
+- Pasaron las 41 pruebas de `npm test`, la revisión de TypeScript y la compilación. Se verificaron saldo, anulación, corrección, redondeo entre varias noches, tarjeta, euros, caja y stock. En Chrome con base temporal se probaron reserva, pagos completos y parciales, corrección de un servicio pagado, tarjeta, Pub y caja. Se revisó la hoja en pantalla de 390 px. La actualización desde v1.29.0 no requiere migración. Queda pendiente instalarla en recepción.
+
 ## 2026-12-28 — v1.29.0 · Resumen desplegable, avisos y lectura de reservas grandes
 
 - El calendario conserva los cuatro contadores en una barra. Las tarjetas se despliegan al pasar el mouse, con teclado o al tocar el título. Se resaltan en ámbar las llegadas y salidas pendientes sin revisar, también en el detalle. Abrir cada lista registra la revisión en ese navegador por usuario y día de Bolivia. Se distinguen las reservas por identificador para avisar aunque el total se mantenga. PAX asignados y plazas libres indican cambios en verde.

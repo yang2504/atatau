@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { randomUUID } from "node:crypto";
-import { localDay, paymentMethods, cardSurcharge } from "../core/charges.js";
+import { localDay, paymentMethods, cardSurcharge, roundBolivianos } from "../core/charges.js";
 import { transaction } from "../core/database.js";
 import { audit, choice, fail, integer, text } from "../core/validation.js";
 import { canSeeSuperadmin } from "./users.js";
@@ -123,10 +123,12 @@ export function popModule(db, admin) {
       if (!product.active && kind !== "out") fail("El producto está inactivo.", 409);
       const stock = product.stock + (kind === "in" ? quantity : -quantity);
       if (stock < 0 || stock > 1_000_000) fail("La cantidad excede el stock disponible o su límite.", 409);
-      const base = sale ? product.price_cents * quantity : 0;
-      if (sale && req.body.base_cents !== base)
+      const subtotal = sale ? product.price_cents * quantity : 0;
+      if (sale && req.body.base_cents !== subtotal)
         fail("El precio cambió. Actualiza el producto antes de cobrar.", 409);
-      const surcharge = cardSurcharge(base, method);
+      const base = roundBolivianos(subtotal, req.body.charge_rounding);
+      if (base !== subtotal && !method) fail("Redondea el consumo al cobrarlo en la hoja.");
+      const surcharge = cardSurcharge(base, method, req.body.card_rounding);
       const detail = sale ? `${product.name} × ${quantity}` : `${product.name} · ${text(req.body.detail, "Motivo", 160)}`;
       const day = localDay();
       let serviceId = null;
@@ -148,6 +150,7 @@ export function popModule(db, admin) {
           req.user.id, turnId, serviceId).lastInsertRowid);
       audit(db, req.user, "create", "pop_movement", id, { stock: product.stock }, {
         product_id: productId, kind, quantity, detail, stock, base_cents: base,
+        ...(subtotal !== base && { subtotal_cents: subtotal, charge_adjustment_cents: base - subtotal }),
         surcharge_cents: surcharge, method, turn_id: turnId, folio_id: folioId, service_id: serviceId,
       });
       return { id, stock, cash_cents: folioId === null ? base : 0, surcharge_cents: surcharge,

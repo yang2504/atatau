@@ -4,7 +4,7 @@ import { api, addDays, shortDate, today } from "../../lib/api";
 import { nameMatches, reservationMatches } from "../../lib/guestSearch";
 import { guestUnits } from "../../lib/privateRooms";
 import { cents, money, paymentMethods } from "../../lib/money";
-import { CardCharge } from "../../components/CardCharge";
+import { PaymentOptions, paymentFields } from "../../components/PaymentOptions";
 import type { Data, User } from "../../lib/types";
 
 type Product = { id: number; name: string; stock: number; price_cents: number; active: number; category_id: number | null; low_stock: number; photo_revision: string | null };
@@ -195,6 +195,7 @@ export function Pop({ user, data, onSaved }: { user: User; data: Data; onSaved: 
         kind, quantity, method: onCredit ? undefined : method,
         folio_id: onCredit ? Number(folioId) : undefined,
         detail: values.get("detail"), base_cents: base,
+        ...paymentFields(values, method),
       });
       form.reset();
       setUnits("1");
@@ -273,7 +274,7 @@ export function Pop({ user, data, onSaved }: { user: User; data: Data; onSaved: 
           <div className="section-toolbar"><h2>Movimientos recientes</h2></div>
           {!movements.length && <p className="quiet-state">Todavía no se registraron movimientos.</p>}
           {!!movements.length && <div className="table-scroll"><table>
-            <thead><tr><th>Fecha</th><th>Tipo</th><th>Detalle</th><th>Unidades</th><th>Precio por unidad</th><th>Subtotal</th></tr></thead>
+            <thead><tr><th>Fecha</th><th>Tipo</th><th>Detalle</th><th>Unidades</th><th>Promedio por unidad</th><th>Subtotal</th></tr></thead>
             <tbody>{movements.map((entry) => <tr key={entry.id}>
               <td>{shortDate(entry.day)}</td><td>{entry.charge_voided ? "Anulado" : entry.folio_id ? "A cuenta" : movementNames[entry.kind]}</td>
               <td>{entry.detail}<small className="cell-sub">{entry.folio_id ? `Hoja #${entry.folio_id} · ${entry.folio_title} · ` : ""}{entry.author}</small></td><td>{entry.quantity}</td>
@@ -314,7 +315,7 @@ export function Pop({ user, data, onSaved }: { user: User; data: Data; onSaved: 
                 <p>{validQuantity ? `${quantity} × ${money(selected.price_cents)} · Quedan ${stock - quantity} u.` : `${money(selected.price_cents)} por unidad`}</p>
                 <strong>{onCredit ? "Total a la hoja" : "Subtotal"} · {validQuantity ? money(base) : "—"}</strong>
               </div>
-              {validQuantity && !onCredit && method === "Tarjeta" && <CardCharge base={base} />}
+              {validQuantity && !onCredit && <PaymentOptions base={base} method={method} balance={base} />}
             </> : <label>Motivo<input name="detail" maxLength={160} required /></label>}
             <div className="modal-actions">
               <button type="button" className="button secondary" disabled={busy} onClick={() => { setSelected(null); setError(""); }}>Cancelar</button>

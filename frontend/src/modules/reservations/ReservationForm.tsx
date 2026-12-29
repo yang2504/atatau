@@ -6,8 +6,7 @@ import { Modal, ErrorBox, Icon } from "../../components/UI";
 import { StayDates } from "./StayDates";
 import { ReservationStaff } from "./ReservationStaff";
 import { cents, money, foreignPaymentMethods, paymentMethods, lodgingPaymentMethods } from "../../lib/money";
-import { ForeignPayment, foreignFields } from "../../components/ForeignPayment";
-import { CardCharge } from "../../components/CardCharge";
+import { PaymentOptions, paymentFields } from "../../components/PaymentOptions";
 import { lodgingTotal, normalRoomRate, occupiedUnits, paxOn } from "../../lib/lodging";
 import { guestUnits, privateMembers, roomNight } from "../../lib/privateRooms";
 import { GroupRooms } from "./GroupRooms";
@@ -342,13 +341,13 @@ export function ReservationForm({
           bed_change: bedChanges.length ? { day: bedDay, changes: bedChanges } : undefined,
           comments: form.get("comments"),
           check_in_payment: (registerNow || operation === "in_house") && collect
-            ? { ...foreignFields(form, arrivalMethod), method: arrivalMethod, amount_cents: lodgingDue }
+            ? { ...paymentFields(form, arrivalMethod), method: arrivalMethod, amount_cents: lodgingDue }
             : undefined,
           stay_payment: collect && !(registerNow || operation === "in_house") && operation !== "advance" && operation !== "cancelled"
-            ? { ...foreignFields(form, arrivalMethod), method: arrivalMethod, amount_cents: lodgingDue }
+            ? { ...paymentFields(form, arrivalMethod), method: arrivalMethod, amount_cents: lodgingDue }
             : undefined,
           advance_payment: operation === "advance" || (group && !splitGroup && !r && !registerNow && !collect && advanceBase > 0)
-            ? { ...foreignFields(form, advanceMethod, "advance"), method: advanceMethod, amount_cents: advanceBase, expected_balance_cents: lodgingDue }
+            ? { ...paymentFields(form, advanceMethod, "advance"), method: advanceMethod, amount_cents: advanceBase, expected_balance_cents: lodgingDue }
             : undefined,
         },
         r ? "PUT" : "POST",
@@ -831,8 +830,7 @@ export function ReservationForm({
                   {lodgingPaymentMethods.map((method) => <option key={method}>{method}</option>)}
                 </select>
               </label>
-              {foreignPaymentMethods.includes(arrivalMethod) && <ForeignPayment key={arrivalMethod} method={arrivalMethod} base={lodgingDue} />}
-              {arrivalMethod === "Tarjeta" && <CardCharge base={lodgingDue} />}
+              <PaymentOptions method={arrivalMethod} base={lodgingDue} balance={lodgingDue} />
               {arrivalMethod === "A/C CAMILO" && <p className="form-note">
                 Hospedaje pagado a Camilo. El huésped queda sin saldo de hospedaje y el importe pasa al estimado mensual por recibir, sin ingreso de dinero en Caja.
               </p>}
@@ -852,8 +850,8 @@ export function ReservationForm({
             </label>
           </div>
           {groupAdvanceInvalid && <p className="error">Ingresa un importe válido que no supere el saldo de hospedaje.</p>}
-          {foreignPaymentMethods.includes(advanceMethod) && advanceBase > 0 && <ForeignPayment key={advanceMethod} method={advanceMethod} base={advanceBase} prefix="advance" canRoundCharge={advanceBase === lodgingDue} />}
-            {advanceMethod === "Tarjeta" && advanceBase > 0 && <CardCharge base={advanceBase} />}
+          {advanceBase > 0 && <PaymentOptions method={advanceMethod} base={advanceBase}
+              prefix="advance" balance={lodgingDue} setAmount={setAdvanceAmount} />}
         </fieldset>}
         {group && <section className="group-booking-summary" aria-label="Resumen de la reserva">
           <div>
@@ -861,9 +859,9 @@ export function ReservationForm({
             <p aria-live="polite">{assignments.length} {assignments.length === 1 ? "cuarto" : "cuartos"} · {groupPax} {groupPax === 1 ? "persona" : "personas"} · {nights || "—"} {nights === 1 ? "noche" : "noches"}</p>
           </div>
           {priced && nights > 0 && <dl>
-            <div><dt>Hospedaje total</dt><dd>{money(adjustedLodgingTotal)}</dd></div>
+            <div><dt>{collect || advanceBase > 0 ? "Hospedaje antes del redondeo" : "Hospedaje total"}</dt><dd>{money(adjustedLodgingTotal)}</dd></div>
             {!!(lodgingPaid || (!r && !splitGroup && (collect ? lodgingDue : advanceBase))) && <div>
-              <dt>{r ? "Abonado" : collect ? "Pago de estadía" : `Adelanto · ${advanceMethod}`}</dt>
+              <dt>{r ? "Abonado" : collect ? "Saldo a cubrir" : `Adelanto indicado · ${advanceMethod}`}</dt>
               <dd>{money(r ? lodgingPaid : collect ? lodgingDue : advanceBase)}</dd>
             </div>}
             <div><dt>Saldo de hospedaje</dt><dd>{money(Math.max(0, lodgingDue - (r || splitGroup ? 0 : collect ? lodgingDue : advanceBase)))}</dd></div>
@@ -902,8 +900,8 @@ export function ReservationForm({
                 </select>
               </label>
             </div>
-            {foreignPaymentMethods.includes(advanceMethod) && advanceBase > 0 && <ForeignPayment key={advanceMethod} method={advanceMethod} base={advanceBase} prefix="advance" canRoundCharge={advanceBase === lodgingDue} />}
-            {advanceMethod === "Tarjeta" && <CardCharge base={advanceBase} />}
+            {advanceBase > 0 && <PaymentOptions method={advanceMethod} base={advanceBase}
+              prefix="advance" balance={lodgingDue} setAmount={setAdvanceAmount} />}
             <button className="button secondary" value="advance" disabled={busy || !advanceBase || advanceBase > lodgingDue}>
               Registrar adelanto
             </button>

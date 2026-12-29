@@ -222,7 +222,7 @@ export function cashModule(db, admin) {
     const detail = text(req.body.detail, "Concepto", 160);
     const base = integer(req.body.base_cents, "Importe", 1, 100_000_000);
     const method = choice(req.body.method, paymentMethods, "Medio de pago");
-    const surcharge = kind === "income" ? cardSurcharge(base, method) : 0;
+    const surcharge = kind === "income" ? cardSurcharge(base, method, req.body.card_rounding) : 0;
     const id = transaction(db, () => {
       if (box === "reserve") {
         if (!fundOpened.get()) fail("El superadministrador debe registrar primero el fondo inicial de Caja Chica.", 409);
@@ -251,8 +251,11 @@ export function cashModule(db, admin) {
         validateReserve(day, method);
         checkReserveBalance(before.kind === "income" ? base - before.base_cents : before.base_cents - base);
       }
+      const samePayment = base === before.base_cents && method === before.method;
+      const surcharge = samePayment && req.body.card_rounding === undefined
+        ? before.surcharge_cents : before.kind === "income" ? cardSurcharge(base, method, req.body.card_rounding) : 0;
       db.prepare("UPDATE cash_entries SET day=?,detail=?,base_cents=?,method=?,surcharge_cents=? WHERE id=?")
-        .run(day, detail, base, method, before.kind === "income" ? cardSurcharge(base, method) : 0, id);
+        .run(day, detail, base, method, surcharge, id);
       audit(db, req.user, "update", "cash_entry", id, before, findEntry.get(id));
     });
     res.json({ ok: true });

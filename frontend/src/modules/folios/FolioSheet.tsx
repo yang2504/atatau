@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { ErrorBox, Icon, Modal } from "../../components/UI";
 import { addDays, api, daysBetween, shortDate, statusNames, today } from "../../lib/api";
-import { cents, money, foreignPaymentMethods, paymentMethods, lodgingPaymentMethods } from "../../lib/money";
+import { cents, money, amountText as formatAmount, foreignPaymentMethods, paymentMethods, lodgingPaymentMethods } from "../../lib/money";
 import { holdsRooms, paxOn } from "../../lib/lodging";
 import { folioLocations, type OpenRoom } from "../../lib/privateRooms";
 import { RoomLink } from "./RoomAccounts";
-import { ForeignPayment, foreignFields } from "../../components/ForeignPayment";
-import { CardCharge } from "../../components/CardCharge";
+import { PaymentOptions, paymentFields } from "../../components/PaymentOptions";
+import { RoundInput } from "../../components/Rounding";
 import { ReservationStaff } from "../reservations/ReservationStaff";
 import type { Data, Folio, FolioEntry, Payment, StayPayment } from "../../lib/types";
 
@@ -33,7 +33,7 @@ export function FolioSheet({
   const [details, setDetails] = useState<FolioDetails | null>(null);
   const entries = details?.entries;
   const [payment, setPayment] = useState<FolioEntry | null>(null);
-  const [editing, setEditing] = useState<{ payment: Payment; group: boolean } | null>(null);
+  const [editing, setEditing] = useState<{ payment: Payment; group: boolean; balance: number } | null>(null);
   const [refunding, setRefunding] = useState<{ payment: Payment; group: boolean } | null>(null);
   const [paymentMethod, setPaymentMethod] = useState("Efectivo");
   const [amountText, setAmountText] = useState("");
@@ -121,7 +121,7 @@ export function FolioSheet({
         lodging_day: payment?.lodging_day,
         service_id: payment?.service_id,
         day: values.get("day"),
-        ...foreignFields(values, paymentMethod),
+        ...paymentFields(values, paymentMethod),
         method: values.get("method"),
         amount_cents: cents(String(values.get("amount"))),
         expected_balance_cents: payStay ? stayBalance : undefined,
@@ -158,7 +158,7 @@ export function FolioSheet({
       reason: fields.get("reason"),
     }), closePayment, "POST", "Reembolso registrado. Se actualizó el saldo de la hoja.");
   }
-  function paymentActions(record: Payment, group = false) {
+  function paymentActions(record: Payment, balance: number, group = false) {
     if (record.voided || record.retained_cents <= 0) return null;
     const canCorrect = record.retained_cents === record.amount_cents;
     return (
@@ -167,9 +167,9 @@ export function FolioSheet({
           type="button" className="button secondary compact" disabled={busy}
           onClick={() => {
             closePayment();
-            setEditing({ payment: record, group });
+            setEditing({ payment: record, group, balance: balance + record.amount_cents });
             setPaymentMethod(record.method);
-            setAmountText((record.amount_cents / 100).toFixed(2));
+            setAmountText(formatAmount(record.amount_cents));
           }}>
           <Icon name="pencil" size={15} /> Editar abono
         </button>}
@@ -275,7 +275,7 @@ export function FolioSheet({
                   closePayment();
                   setPayStay(true);
                   setPayFullStay(true);
-                  setAmountText((stayBalance / 100).toFixed(2));
+                  setAmountText(formatAmount(stayBalance));
                   setPaymentMethod("");
                 }}><Icon name="cash" size={16} /> Pagar estadía completa</button>}
               {!cancelled && reservation && !folio.joined_on && <button type="button" className="button secondary compact"
@@ -341,7 +341,8 @@ export function FolioSheet({
               <label>Motivo<input name="reason" maxLength={160} required /></label>
             </div>
             <button type="button" className="button secondary compact" disabled={busy}
-              onClick={() => setRefundText((refunding.payment.retained_cents / 100).toFixed(2))}>Usar importe completo</button>
+              onClick={() => setRefundText(formatAmount(refunding.payment.retained_cents))}>Usar importe completo</button>
+            <RoundInput base={refundAmount} label="Redondear devolución" max={refunding.payment.retained_cents} setValue={setRefundText} />
             {refundAmount > refunding.payment.retained_cents && <ErrorBox message="El importe supera lo disponible para devolver." />}
             <div className="modal-actions">
               <button type="button" className="button secondary" onClick={closePayment} disabled={busy}>Cancelar</button>
@@ -371,7 +372,7 @@ export function FolioSheet({
                   <input name="day" type="date" defaultValue={editing?.payment.day ?? today()} required />
                 </label>
                 <label>
-                  Importe del abono (Bs)
+                  {payFullStay ? "Saldo original (Bs)" : "Importe del abono (Bs)"}
                   <input
                     name="amount"
                     inputMode="decimal"
@@ -397,15 +398,16 @@ export function FolioSheet({
               </div>
               {payStay && !payFullStay && !editing && <div className="row-actions">
                 <button type="button" className="button secondary compact" disabled={busy}
-                  onClick={() => setAmountText((stayBalance / 100).toFixed(2))}>Usar saldo completo</button>
+                  onClick={() => setAmountText(formatAmount(stayBalance))}>Usar saldo completo</button>
               </div>}
               {!editing && base > (payment?.balance_cents ?? stayBalance) && <ErrorBox message="El importe supera el saldo pendiente." />}
               {!editing && base > 0 && base <= (payment?.balance_cents ?? stayBalance) && <p>
-                {paymentMethod === "Dólares" ? "Saldo al cubrir el importe indicado" : "Saldo después del abono"} · <strong>{money((payment?.balance_cents ?? stayBalance) - base)}</strong>
+                {foreignPaymentMethods.includes(paymentMethod) ? "Saldo al cubrir el importe indicado" : "Saldo después del abono"} · <strong>{money((payment?.balance_cents ?? stayBalance) - base)}</strong>
               </p>}
-              {foreignPaymentMethods.includes(paymentMethod) && <ForeignPayment key={paymentMethod} method={paymentMethod} base={base} replacing={editing?.payment.id}
-                canRoundCharge={!editing && base === (payment?.balance_cents ?? stayBalance)} />}
-              {paymentMethod === "Tarjeta" && <CardCharge base={base} />}
+              <PaymentOptions method={paymentMethod} base={base} replacing={editing?.payment.id}
+                previousFee={editing?.payment.method === "Tarjeta" && editing.payment.amount_cents === base
+                  ? editing.payment.surcharge_cents : undefined}
+                balance={editing?.balance ?? payment?.balance_cents ?? stayBalance} setAmount={setAmountText} />
               <div className="modal-actions">
                 <button
                   type="button"
@@ -483,7 +485,7 @@ export function FolioSheet({
                   disabled={busy} aria-label={`Abonar ${context}`} onClick={() => {
                     closePayment();
                     setPayment(row);
-                    setAmountText((row.balance_cents / 100).toFixed(2));
+                    setAmountText(formatAmount(row.balance_cents));
                     setPaymentMethod("");
                   }}><Icon name="cash" size={17} /> Abonar</button>;
                 return <tr role="row" key={row.lodging_day ?? row.service_id}>
@@ -527,7 +529,7 @@ export function FolioSheet({
                             {p.surcharge_cents > 0 && ` · ${p.method === "Tarjeta" ? "Comisión descontada" : "Recargo histórico"} ${money(p.surcharge_cents)} · Cobrado ${money(p.amount_cents + p.surcharge_cents)}`}
                             {p.voided ? " · Anulado" : ""}
                             {p.retained_cents < p.amount_cents && ` · Reembolsado ${money(p.amount_cents - p.retained_cents)}`}</p>
-                            {paymentActions(p)}
+                            {paymentActions(p, row.balance_cents)}
                           </div>
                         ))}
                       </details>
@@ -549,7 +551,7 @@ export function FolioSheet({
             {record.retained_cents < record.amount_cents && <p>Reembolsado {money(record.amount_cents - record.retained_cents)}</p>}
             {record.folio_cents !== record.amount_cents && <p>Aplicado a esta hoja {money(record.folio_cents)}</p>}
             {record.surcharge_cents > 0 && <p>Comisión {money(record.surcharge_cents)} · Cobrado {money(record.amount_cents + record.surcharge_cents)}</p>}
-            {paymentActions(record, true)}
+            {paymentActions(record, stayBalance, true)}
           </article>)}
         </div>}
         {!!details?.refunds.length && <div className="folio-history-group">

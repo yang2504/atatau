@@ -9,7 +9,7 @@ import {
   text,
 } from "../core/validation.js";
 import { lodgingShare, MAX_NIGHTLY_CENTS, nightDates, nightRates } from "./lodging.js";
-import { lodgingPaymentMethods, foreignPaymentMethods, cardSurcharge, localDay } from "../core/charges.js";
+import { lodgingPaymentMethods, foreignPaymentMethods, cardSurcharge, roundBolivianos, localDay } from "../core/charges.js";
 import { canSeeSuperadmin } from "./users.js";
 import { turnFor } from "./shifts.js";
 
@@ -30,22 +30,24 @@ function foreignReceipt(db, body) {
   return { rate, received, converted, agreed, changeRounding };
 }
 
-function chargeAdjustment(body, amount, balance, receipt) {
-  const rounding = choice(body.charge_rounding ?? "exact", ["exact", "down", "up"], "Redondeo del cargo");
-  if (rounding === "exact") return 0;
-  if (!receipt || amount !== balance) fail("El redondeo del cargo requiere cobrar el saldo completo.");
-  const rounded = rounding === "up" ? Math.ceil(amount / 100) * 100 : Math.floor(amount / 100) * 100;
-  if (!rounded) fail("El cargo redondeado debe ser mayor a cero.");
-  return rounded - amount;
+function paymentAmounts(db, body, requested, balance) {
+  const receipt = foreignReceipt(db, body);
+  const charge = roundBolivianos(requested, body.charge_rounding);
+  const adjustment = charge - requested;
+  if (adjustment && requested !== balance) fail("El redondeo del cargo requiere cobrar el saldo completo.");
+  const amount = roundedPaymentAmount(body, charge, receipt);
+  if (adjustment && amount !== charge) fail("El ajuste del cargo requiere cubrir todo el importe redondeado.");
+  const surcharge = cardSurcharge(amount, body.method, body.card_rounding);
+  return { receipt, adjustment, amount, surcharge };
 }
 
 function roundedPaymentAmount(body, amount, receipt) {
   if (receipt && body.agreed_cents != null && receipt.agreed < amount)
     return receipt.agreed;
-  if (body.round_usd_down !== true) return amount;
-  if (body.method !== "Dólares" || !receipt ||
+  if (body.round_usd_down !== true && body.round_foreign_down !== true) return amount;
+  if ((body.round_usd_down === true && body.method !== "Dólares") || !receipt ||
       receipt.received !== Math.floor(amount * 100 / receipt.rate) * 100)
-    fail("El redondeo hacia abajo debe usar el importe en dólares enteros calculado para este cobro.");
+    fail("El redondeo hacia abajo debe usar el importe en moneda extranjera sin centavos calculado para este cobro.");
   if (receipt.converted < 1) fail("El abono redondeado debe cubrir al menos un centavo de boliviano.");
   return Math.min(amount, receipt.converted);
 }
@@ -328,23 +330,28 @@ export function recordStayPayment(db, reservationId, body, user, expectedBalance
   if (requestedAmount > balance) fail("El abono supera el saldo del hospedaje.", 409);
   if (body.full_stay === true && requestedAmount !== balance)
     fail("El pago completo debe cubrir todo el saldo de hospedaje.", 409);
-  const receipt = foreignReceipt(db, body);
-  const adjustment = chargeAdjustment(body, requestedAmount, balance, receipt);
-  const amount = roundedPaymentAmount(body, requestedAmount + adjustment, receipt);
-  const adjustedNight = adjustment ? nights.find(({ row }) => row.balance_cents + adjustment > 0) : null;
-  if (adjustment && (!adjustedNight || amount !== requestedAmount + adjustment))
-    fail("El ajuste del cargo requiere cubrir todo el importe redondeado.");
+  const { receipt, adjustment, amount, surcharge } = paymentAmounts(db, body, requestedAmount, balance);
 
+  // Cada aplicación debe ser positiva. Si un saldo es muy pequeño, repartir el ajuste.
+  let pendingAdjustment = adjustment;
+  for (const night of nights) {
+    if (!pendingAdjustment) break;
+    const due = night.row.balance_cents;
+    const part = Math.max(1 - due, Math.min(pendingAdjustment, MAX_NIGHTLY_CENTS - due));
+    night.adjustment = part;
+    pendingAdjustment -= part;
+  }
+  if (pendingAdjustment) fail("No se puede repartir el redondeo entre estas noches. Usa el importe exacto.");
   const turnId = turnFor(db, user);
   let groupId = null;
   let remaining = amount;
   for (const night of nights) {
     const { folioId, row } = night;
     if (!remaining) break;
-    const nightAdjustment = night === adjustedNight ? adjustment : 0;
+    const nightAdjustment = night.adjustment ?? 0;
     const applied = Math.min(remaining, row.balance_cents + nightAdjustment);
     const id = insertPayment(db, user, folioId, row, details, applied,
-      groupId === null ? cardSurcharge(amount, details.method) : 0, groupId, turnId, nightAdjustment);
+      groupId === null ? surcharge : 0, groupId, turnId, nightAdjustment);
     if (groupId === null) {
       groupId = id;
       db.prepare("UPDATE folio_payments SET group_id=? WHERE id=?").run(id, id);
@@ -574,12 +581,7 @@ export function folioModule(db) {
       if (!row) fail("Cargo inexistente.", 404);
       if (requestedAmount > row.balance_cents)
         fail("El abono supera el saldo del cargo.", 409);
-      const receipt = foreignReceipt(db, req.body);
-      const adjustment = chargeAdjustment(req.body, requestedAmount, row.balance_cents, receipt);
-      const amount = roundedPaymentAmount(req.body, requestedAmount + adjustment, receipt);
-      if (adjustment && amount !== requestedAmount + adjustment)
-        fail("El ajuste del cargo requiere cubrir todo el importe redondeado.");
-      const surcharge = cardSurcharge(amount, method);
+      const { receipt, adjustment, amount, surcharge } = paymentAmounts(db, req.body, requestedAmount, row.balance_cents);
       const turnId = turnFor(db, req.user);
       const id = insertPayment(db, req.user, folio.id, row, details, amount, surcharge, null, turnId, adjustment);
       recordForeign(db, id, req.body, amount, turnId, receipt);
@@ -617,12 +619,16 @@ export function folioModule(db) {
       const requestedAmount = integer(req.body.amount_cents, "Abono", 1, group ? MAX_STAY_CENTS : MAX_NIGHTLY_CENTS);
       if (req.body.expected_method !== undefined && req.body.expected_method !== before.method)
         fail("El medio de pago cambió. Vuelve a abrir la hoja antes de corregirlo.", 409);
-      if (!foreignPaymentMethods.includes(before.method) && !foreignPaymentMethods.includes(details.method) && details.day === before.day && requestedAmount === before.amount_cents) {
-        if (details.method === before.method) return paymentId;
+      if ((req.body.charge_rounding ?? "exact") === "exact" &&
+          !foreignPaymentMethods.includes(before.method) && !foreignPaymentMethods.includes(details.method) &&
+          details.day === before.day && requestedAmount === before.amount_cents) {
+        if (details.method === before.method && req.body.card_rounding === undefined) return paymentId;
+        const surcharge = cardSurcharge(requestedAmount, details.method, req.body.card_rounding);
+        if (details.method === before.method && surcharge === before.surcharge_cents) return paymentId;
         if (details.method === "A/C CAMILO" && !payment.lodging_day) fail("A/C CAMILO solo cubre hospedaje.");
         if (group) db.prepare("UPDATE folio_payments SET method=? WHERE group_id=?").run(details.method, paymentId);
         db.prepare("UPDATE folio_payments SET method=?,surcharge_cents=? WHERE id=?")
-          .run(details.method, cardSurcharge(requestedAmount, details.method), paymentId);
+          .run(details.method, surcharge, paymentId);
         audit(db, req.user, "replace", "folio_payment", paymentId, before, paymentSnapshot(db, paymentId, group));
         return paymentId;
       }
@@ -639,15 +645,11 @@ export function folioModule(db) {
       const row = entries(db, folio).find((row) =>
         row.service_id === payment.service_id && row.lodging_day === payment.lodging_day);
       if (!row || requestedAmount > row.balance_cents) fail("El abono supera el saldo del cargo.", 409);
-      const receipt = foreignReceipt(db, req.body);
-      const adjustment = chargeAdjustment(req.body, requestedAmount, row.balance_cents, receipt);
-      const amount = roundedPaymentAmount(req.body, requestedAmount + adjustment, receipt);
-      if (adjustment && amount !== requestedAmount + adjustment)
-        fail("El ajuste del cargo requiere cubrir todo el importe redondeado.");
+      const { receipt, adjustment, amount, surcharge } = paymentAmounts(db, req.body, requestedAmount, row.balance_cents);
       const replacement = insertPayment(db, req.user, folioId, row, details, amount,
-        amount === payment.amount_cents && details.method === payment.method
+        amount === payment.amount_cents && details.method === payment.method && req.body.card_rounding === undefined
           ? payment.surcharge_cents
-          : cardSurcharge(amount, details.method), null, turnFor(db, req.user), adjustment);
+          : surcharge, null, turnFor(db, req.user), adjustment);
       recordForeign(db, replacement, req.body, amount, turnFor(db, req.user), receipt);
       const after = paymentSnapshot(db, replacement);
       audit(db, req.user, "create", "folio_payment", replacement, null, after);

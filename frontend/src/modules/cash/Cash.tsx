@@ -1,9 +1,10 @@
 import { createPortal } from "react-dom";
 import { useEffect, useState, type FormEvent } from "react";
 import { ErrorBox, Icon, Modal } from "../../components/UI";
-import { CardCharge } from "../../components/CardCharge";
+import { PaymentOptions, paymentFields } from "../../components/PaymentOptions";
+import { RoundInput } from "../../components/Rounding";
 import { api, localDateTime, shortDate, today } from "../../lib/api";
-import { cents, money, paymentMethods } from "../../lib/money";
+import { amountText, cents, money, paymentMethods } from "../../lib/money";
 import type { Data, User } from "../../lib/types";
 
 type Entry = {
@@ -202,8 +203,8 @@ export function Cash({ user, revision, summaryTarget, onReservation }: { user: U
   const reserveEntries = fund?.entries.filter((row) => movementFilter === "all" || row.kind === movementFilter);
   const reserveTotal = (kind: Entry["kind"]) => fund ? money(fund.entries.reduce((sum, row) =>
     sum + (!row.voided && row.kind === kind ? row.base_cents : 0), 0)) : "—";
-  const usdMoney = (amount: number) => `USD ${(amount / 100).toFixed(2)}`;
-  const foreignMoney = (amount: number) => `${currency} ${(amount / 100).toFixed(2)}`;
+  const usdMoney = (amount: number) => `USD ${amountText(amount)}`;
+  const foreignMoney = (amount: number) => `${currency} ${amountText(amount)}`;
   const total = (amount: number) => entries ? (foreign ? foreignMoney(amount) : money(amount)) : "—";
   function switchBox(next: typeof box) {
     if (box === next) return;
@@ -222,7 +223,8 @@ export function Cash({ user, revision, summaryTarget, onReservation }: { user: U
     setBusy(true);
     setError("");
     try {
-      await api(editing ? `/cash/${editing.id}` : "/cash", { day: values.get("day") ?? today(), detail: values.get("detail"), kind: movementKind, method, base_cents: cents(amount), cash_box: box }, editing ? "PATCH" : "POST");
+      await api(editing ? `/cash/${editing.id}` : "/cash", { day: values.get("day") ?? today(), detail: values.get("detail"), kind: movementKind, method, base_cents: cents(amount), cash_box: box,
+        ...paymentFields(values, method) }, editing ? "PATCH" : "POST");
       form.reset();
       setAmount("");
       setAccount(method === "Efectivo" ? "cash" : "transfer");
@@ -255,7 +257,7 @@ export function Cash({ user, revision, summaryTarget, onReservation }: { user: U
 
   function entryActions(row: Entry) {
     return row.source === "manual" && !row.voided && <div className="row-actions">
-      <button className="text-button" disabled={busy} onClick={() => { openMovement(row.kind); setEditing(row); setAmount((row.base_cents / 100).toFixed(2)); setTransferMethod(row.method); }}>Editar</button>
+      <button className="text-button" disabled={busy} onClick={() => { openMovement(row.kind); setEditing(row); setAmount(amountText(row.base_cents)); setTransferMethod(row.method); }}>Editar</button>
       <button className="text-button" disabled={busy} onClick={() => { setError(""); setVoiding(row); }}>Anular</button>
     </div>;
   }
@@ -318,6 +320,7 @@ export function Cash({ user, revision, summaryTarget, onReservation }: { user: U
           <label>Fondo inicial (Bs)
             <input value={deposit} onChange={event => setDeposit(event.target.value)} inputMode="decimal" required />
           </label>
+          <RoundInput base={/^\d{1,7}([.,]\d{1,2})?$/.test(deposit) ? cents(deposit) : 0} setValue={setDeposit} />
           <button className="button primary compact" disabled={busy}>Registrar fondo inicial</button>
         </form>}
         {fund && !fund.initialized && user.role !== "superadmin" && <p className="quiet-state">El superadministrador debe registrar el fondo inicial para habilitar los movimientos.</p>}
@@ -461,7 +464,8 @@ export function Cash({ user, revision, summaryTarget, onReservation }: { user: U
           {isReserve ? <p className="muted">Efectivo en bolivianos</p> : <label>Medio de pago<select value={method} onChange={(e) => setTransferMethod(e.target.value)}>
             {paymentMethods.map((item) => <option key={item}>{item}</option>)}
           </select></label>}
-          {movementKind === "income" && method === "Tarjeta" && <CardCharge base={base} />}
+          <PaymentOptions base={base} method={movementKind === "income" ? method : ""} setAmount={setAmount}
+            previousFee={editing?.method === "Tarjeta" && editing.base_cents === base ? editing.surcharge_cents : undefined} />
           <div className="modal-actions">
             <button className="button secondary" type="button" disabled={busy} onClick={() => { setError(""); setMovementKind(null); }}>Cancelar</button>
             <button className="button primary" disabled={busy || !base}>{editing ? "Guardar corrección" : movementKind === "expense" ? "Guardar egreso" : "Guardar ingreso"}</button>
