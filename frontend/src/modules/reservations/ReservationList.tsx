@@ -108,7 +108,7 @@ export function ReservationList({ reservations, rooms, day, onEdit }: {
                 <span className="reservation-list-mobile-label">Estadía</span>
                 <span>{shortDate(arrival, true)} → {shortDate(departure, true)}</span>
                 <small className="cell-sub">{nights} {nights === 1 ? "noche" : "noches"} · {paxOn(reservation, day)} PAX</small>
-                <small className="cell-sub">{reservation.breakfast ? "Con desayuno" : "Sin desayuno"}</small>
+                <small className="cell-sub">{reservation.breakfast ? "Con desayuno" : reservation.breakfast_days.length ? `${reservation.breakfast_days.length} de ${nights} con desayuno` : "Sin desayuno"}</small>
               </td>
               <td role="cell" className="reservation-list-rooms">
                 <span className="reservation-list-mobile-label">Habitación / camas</span>

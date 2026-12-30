@@ -273,6 +273,11 @@ export function openDatabase(
     db.prepare("SELECT 1 FROM reservation_occupancy LIMIT 1").get();
     db.exec("PRAGMA user_version = 31");
   });
+  transaction(db, () => {
+    if (db.prepare("PRAGMA user_version").get().user_version >= 32) return;
+    db.exec(readFileSync(new URL("./032-breakfast-and-totals.sql", import.meta.url), "utf8"));
+    db.exec("PRAGMA user_version = 32");
+  });
   db.prepare(
     "INSERT OR IGNORE INTO platforms (id,name,active) VALUES (1,'Sin reserva / directo',1),(2,'Booking',1),(3,'Hostelworld',1)",
   ).run();

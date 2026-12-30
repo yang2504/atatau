@@ -328,6 +328,7 @@ export default function App() {
         {
           ...r,
           unit_ids: [unit],
+          breakfast_days: undefined, // Shift the selected mornings with the stay on the server.
           check_in: date,
           check_out: addDays(date, daysBetween(r.check_in, r.check_out)),
         },

@@ -36,7 +36,7 @@ const fields: Record<string, string> = {
   moves: "Traslados", bed_changes: "Cambios de cama", slot: "Plaza de origen",
   created_at: "Registro", checked_in_at: "Llegada registrada", platform_id: "Canal",
   folio_mode: "Modalidad", folio_holder: "Encargado de la cuenta", comments: "Observaciones",
-  breakfast: "Desayuno", arrival_time: "Hora prevista de llegada",
+  breakfast: "Todas las mañanas", breakfast_days: "Mañanas con desayuno", arrival_time: "Hora prevista de llegada",
   folio_id: "Hoja", reservation_id: "Reserva", guest_id: "Huésped", service_id: "Consumo",
   lodging_day: "Noche", day: "Fecha", service: "Servicio", detail: "Detalle", method: "Medio de pago",
   total_cents: "Total", amount_cents: "Abono", base_cents: "Importe base",

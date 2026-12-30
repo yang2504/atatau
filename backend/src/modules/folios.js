@@ -239,7 +239,7 @@ export function applyLodgingSplit(db, sourceId, targetId, day, end, remainingRat
   if (nights.some((night) => remainingRate + night.adjustment_cents < 0))
     fail("La tarifa de origen es menor que un ajuste previo de hospedaje.", 409);
   const update = db.prepare(`INSERT INTO reservation_night_rates(reservation_id,day,nightly_cents) VALUES(?,?,?)
-    ON CONFLICT(reservation_id,day) DO UPDATE SET nightly_cents=excluded.nightly_cents`);
+    ON CONFLICT(reservation_id,day) DO UPDATE SET nightly_cents=excluded.nightly_cents,from_total=0`);
   const targets = [...nightDates(day, end)].map((day) => ({ day, remaining: targetRate }));
   const sourceFolio = db.prepare("SELECT id FROM folios WHERE reservation_id=? AND guest_id IS NULL").get(sourceId).id;
   const insert = db.prepare(`INSERT INTO folio_split_credits(source_payment_id,source_folio_id,source_day,target_folio_id,target_day,amount_cents)
@@ -295,7 +295,7 @@ export function ensureReservationFolios(db, reservationId, mode, sharedTitle, us
 export function setNightlyRates(db, reservation, start, end, rate) {
   const folios = db.prepare(`${folioQuery} WHERE f.reservation_id=?`).all(reservation.id);
   const update = db.prepare(`INSERT INTO reservation_night_rates(reservation_id,day,nightly_cents) VALUES(?,?,?)
-    ON CONFLICT(reservation_id,day) DO UPDATE SET nightly_cents=excluded.nightly_cents`);
+    ON CONFLICT(reservation_id,day) DO UPDATE SET nightly_cents=excluded.nightly_cents,from_total=0`);
   const extras = db.prepare("SELECT joined_on,nightly_cents FROM guests WHERE reservation_id=? AND joined_on IS NOT NULL")
     .all(reservation.id);
   const paid = folios.flatMap((folio) => {

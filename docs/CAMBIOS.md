@@ -1,5 +1,12 @@
 # Cambios y decisiones importantes
 
+## 2026-12-29 — v1.31.0 · Total acordado al reservar y desayunos por fecha
+
+- Recepción puede ingresar tarifas con centavos de Hostelworld y otros canales. Para evitar saldos fraccionarios, el formulario de tarifa común propone redondear el total de la estadía al boliviano más cercano y permite subir, bajar o escribir el total entero. Se conserva la tarifa de referencia y se reparte el importe acordado entre las noches dentro de la transacción de reserva. Los abonos previos y las tarifas especiales por fecha quedan protegidos. Las hojas separadas por habitación conservan su cálculo propio.
+- El formulario organiza calendario y desayunos junto a los datos de la reserva y el cobro. La selección por cantidad y por mañana válida alimenta el reporte diario sin alterar la tarifa. Se conservan las fechas seleccionadas al dividir huéspedes y se ajustan al trasladar o recortar la estadía.
+- Migración 032 para las mañanas individuales y el origen de los importes por noche. Las reservas anteriores mantienen sus planes completos o sin desayuno y sus importes previos. Antes de actualizar, cerrar Atatau y respaldar la carpeta de datos.
+- Pasaron las 43 pruebas de `npm test`, `npm run check` y `npm run build`. Pruebas en Chrome con base temporal en escritorio y móvil de 390 px. Se verificaron selección de fechas, 15 noches de Bs 152,53, cambio de mañanas, reapertura y cobro de Bs 2.288 sin saldo, total manual en grupo y edición de desayunos en una reserva anterior con centavos. Queda pendiente instalar la actualización en recepción.
+
 ## 2026-12-29 — v1.30.0 · Redondeo opcional en cobros y caja
 
 - Para evitar centavos pendientes al cobrar un saldo completo, recepción puede mantener el importe exacto o elegir el boliviano inferior o superior. Se aplica a reservas, hojas, servicios y ventas directas del Pub. Se conserva el ajuste por cobro y la tarifa original. Los importes enteros se muestran sin decimales.

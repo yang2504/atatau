@@ -1,5 +1,13 @@
 # Arquitectura y decisiones
 
+## 2026-12-29 — Tarifas acordadas y mañanas con desayuno
+
+La migración 032 agrega `reservation_night_rates.from_total` y `reservation_breakfast_days`. Antes de actualizar, cerrar Atatau y respaldar la carpeta de datos. Las tarifas por fecha anteriores conservan su importe y quedan marcadas como manuales.
+
+En reservas con tarifa común, `nightly_cents` conserva la cotización original y `lodging_total_cents` permite acordar el total en centavos múltiplos de 100. Se distribuyen bolivianos enteros entre las noches y las primeras reciben el sobrante. El servidor guarda las diferencias con la tarifa de referencia en la misma transacción de reserva. Las hojas y el calendario consultan esas tarifas por noche. El ingreso se registra al cobrar.
+
+El indicador `breakfast=1` incluye todas las mañanas. Con `breakfast=0`, `breakfast_days` contiene las mañanas elegidas en el intervalo (entrada, salida]. El reporte diario consulta esa selección antes de calcular los huéspedes de cada habitación.
+
 ## Stack elegido
 
 React + TypeScript + Vite para una SPA con CSS propio y componentes nativos. Node.js 22.14+ con Express 5 para la API y `node:sqlite` para persistencia. SQLite usa un archivo y transacciones locales, sin un servicio adicional ni un driver nativo externo. En Node 22.14 esta API aún emite aviso experimental; la versión del runtime se debe fijar y probar cuando se prepare el paquete portátil.

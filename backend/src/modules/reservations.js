@@ -235,6 +235,8 @@ export function listReservations(db, full = 1) {
         (SELECT COALESCE(SUM(p.charge_adjustment_cents),0) FROM folio_payments p
           JOIN folios f ON f.id=p.folio_id WHERE f.reservation_id=r.id
           AND p.lodging_day IS NOT NULL AND p.voided=0) AS lodging_adjustment_cents,
+        EXISTS(SELECT 1 FROM reservation_night_rates nr WHERE nr.reservation_id=r.id AND nr.from_total=0) AS has_custom_rates,
+        (SELECT json_group_array(b.day ORDER BY b.day) FROM reservation_breakfast_days b WHERE b.reservation_id=r.id) AS breakfast_days,
         EXISTS(SELECT 1 FROM folio_payment_balances cp JOIN folios cf ON cf.id=cp.folio_id
           WHERE cf.reservation_id=r.id AND cp.method='A/C CAMILO' AND cp.voided=0 AND cp.retained_cents>0) AS camilo
         FROM reservations r JOIN platforms p ON p.id=r.platform_id
@@ -264,6 +266,8 @@ export function listReservations(db, full = 1) {
       checked_in_by_name: !full && check_in_role === "superadmin" ? "Atatau" : r.checked_in_by_name,
       checked_in_at: !full && check_in_role === "superadmin" ? null : r.checked_in_at,
       checked_out_by_name: !full && check_out_role === "superadmin" ? "Atatau" : r.checked_out_by_name,
+      breakfast_days: JSON.parse(r.breakfast_days),
+      has_custom_rates: Boolean(r.has_custom_rates),
       night_rates: rates,
       paid_nights: paidNights(db, r.id, r.nightly_cents, rates),
       ...reservationFolioBalances(db, r.id),
@@ -300,10 +304,36 @@ function roomAssignments(db, id) {
     .all(id).map((row) => ({ ...row, unit_ids: JSON.parse(row.unit_ids) }));
 }
 
+function breakfastDays(db, id) {
+  return db.prepare("SELECT day FROM reservation_breakfast_days WHERE reservation_id=? ORDER BY day")
+    .all(id).map(({ day }) => day);
+}
+
+// The all-mornings flag follows extensions. Explicit dates follow moves of the same duration.
+function saveBreakfastDays(db, id, before, start, end, all, selected) {
+  const prior = before?.breakfast_days ?? [];
+  if (selected === undefined) {
+    const shift = before && Date.parse(end) - Date.parse(start) === Date.parse(before.check_out) - Date.parse(before.check_in)
+      ? Date.parse(start) - Date.parse(before.check_in) : 0;
+    selected = all ? [] : prior.map((day) => shift ? new Date(Date.parse(day) + shift).toISOString().slice(0, 10) : day)
+      .filter((day) => start < day && day <= end);
+  }
+  if (!Array.isArray(selected) || selected.length > 366 || (all && selected.length) ||
+      new Set(selected).size !== selected.length || selected.some((day) => date(day) <= start || day > end))
+    fail("Elige mañanas sin repetir, desde el día siguiente a la entrada hasta la salida.");
+  if (selected.length === prior.length && selected.every((day, index) => day === prior[index])) return;
+  if (prior.length) db.prepare("DELETE FROM reservation_breakfast_days WHERE reservation_id=?").run(id);
+  if (selected.length) {
+    const add = db.prepare("INSERT INTO reservation_breakfast_days(reservation_id,day) VALUES(?,?)");
+    for (const day of selected) add.run(id, day);
+  }
+}
+
 function reservationSnapshot(db, reservation, rates) {
   const { created_by, checked_in_by, ...fields } = reservation;
   return {
     ...fields,
+    breakfast_days: breakfastDays(db, fields.id),
     units: db.prepare(`SELECT a.unit_id,u.label,room.id AS room_id,room.name AS room_name,a.pax
       FROM allocations a JOIN units u ON u.id=a.unit_id JOIN rooms room ON room.id=u.room_id
       WHERE a.reservation_id=? ORDER BY a.unit_id`).all(fields.id).map(({ pax, ...unit }) =>
@@ -486,6 +516,7 @@ function updateLinkedStay(db, previous, body, user, extension, operational, reop
   const after = db.prepare(`UPDATE reservations SET guest_name=?,comments=?,breakfast=?,check_out=?,status=?,
     platform_id=?,arrival_time=? WHERE id=? RETURNING *`)
     .get(name, comments, breakfast, end, status, platform, arrival, id);
+  saveBreakfastDays(db, id, before, previous.check_in, end, breakfast, editing ? body.breakfast_days : undefined);
   if (editing && Array.isArray(body.guest_names)) {
     const update = db.prepare("UPDATE guests SET name=? WHERE id=? AND reservation_id=?");
     for (const guest of body.guest_names)
@@ -614,6 +645,9 @@ export function saveReservation(db, body, user, id = null, extension = false, op
     const originalRates = previous ? nightRates(db, id) : {};
     const before = previous ? reservationSnapshot(db, previous, originalRates) : null;
     let nextRates = originalRates;
+    const generated = previous ? db.prepare("SELECT day FROM reservation_night_rates WHERE reservation_id=? AND from_total=1")
+      .all(id).map(({ day }) => day) : [];
+    let totalDays = new Set(generated);
     const datesChanged = previous && (start !== previous.check_in || end !== previous.check_out);
     if (datesChanged) {
       const sameLength = span === Date.parse(previous.check_out) - Date.parse(previous.check_in);
@@ -625,11 +659,33 @@ export function saveReservation(db, body, user, id = null, extension = false, op
           if (day < previous.check_in || day >= previous.check_out) nextRates[day] = extensionRate;
       } else if (sameLength) {
         const shift = Date.parse(start) - Date.parse(previous.check_in);
+        totalDays = new Set(generated.map((day) => new Date(Date.parse(day) + shift).toISOString().slice(0, 10)));
         nextRates = Object.fromEntries(Object.entries(originalRates).map(([day, rate]) =>
           [new Date(Date.parse(day) + shift).toISOString().slice(0, 10), rate]));
       } else {
         nextRates = Object.fromEntries(Object.entries(originalRates).filter(([day]) => day >= start && day < end));
       }
+    }
+    const agreeTotal = body.lodging_total_cents !== undefined;
+    if (agreeTotal) {
+      if (nightlyCents === null || extras.length || body.group_folio_by_room || previous?.group_folio_by_room ||
+          Object.keys(originalRates).length !== generated.length)
+        fail("Conserva los importes de las noches con tarifa especial y de las hojas por habitación.", 409);
+      const nights = span / 86400000;
+      const total = integer(body.lodging_total_cents, "Total acordado", nightlyCents ? 100 : 0, MAX_NIGHTLY_CENTS * nights);
+      if (total % 100) fail("Indica el total de hospedaje en bolivianos enteros.");
+      // Keep the quoted rate. Allocate the agreed bolivianos evenly, including any remainder.
+      const base = Math.floor(total / 100 / nights);
+      const remaining = (total / 100) % nights;
+      let index = 0;
+      nextRates = {};
+      for (const day of nightDates(start, end)) {
+        const amount = (base + Number(index++ < remaining)) * 100;
+        if (amount !== nightlyCents) nextRates[day] = amount;
+      }
+      totalDays = new Set(Object.keys(nextRates));
+    } else if (generated.length && nightlyCents !== previous.nightly_cents) {
+      fail("Revisa el total acordado antes de cambiar la tarifa.", 409);
     }
     if (previous) {
       const paid = db
@@ -639,6 +695,7 @@ export function saveReservation(db, body, user, id = null, extension = false, op
         WHERE f.reservation_id=? AND p.lodging_day IS NOT NULL AND p.voided=0 AND p.retained_cents>0`,
         )
         .all(id);
+      if (agreeTotal && paid.length) fail("La reserva ya tiene abonos. Conserva el total de hospedaje.", 409);
       if (
         paid.some(
           (p) =>
@@ -924,13 +981,14 @@ export function saveReservation(db, body, user, id = null, extension = false, op
     const allocate = db.prepare("INSERT INTO allocations(reservation_id,unit_id,pax) VALUES(?,?,?)");
     for (const unit of units)
       allocate.run(id, unit.id, group ? (unit.type === "dorm" ? 1 : places.get(unit.room_id).count) : null);
+    saveBreakfastDays(db, id, before, start, end, breakfast, body.breakfast_days);
     if (roomRates.size) createRoomFolios(db, id, roomRates, user);
     if (!splitByRoom && (group || ["confirmed", "in_house", "checked_out"].includes(status) || advance != null || stayPayment != null))
       ensureReservationFolios(db, id, mode, sharedTitle, user);
-    if (datesChanged && (extension || Object.keys(originalRates).length)) {
+    if (agreeTotal || (datesChanged && (extension || Object.keys(originalRates).length))) {
       db.prepare("DELETE FROM reservation_night_rates WHERE reservation_id=?").run(id);
-      const insert = db.prepare("INSERT INTO reservation_night_rates(reservation_id,day,nightly_cents) VALUES(?,?,?)");
-      for (const [day, rate] of Object.entries(nextRates)) insert.run(id, day, rate);
+      const insert = db.prepare("INSERT INTO reservation_night_rates(reservation_id,day,nightly_cents,from_total) VALUES(?,?,?,?)");
+      for (const [day, rate] of Object.entries(nextRates)) insert.run(id, day, rate, Number(totalDays.has(day)));
     }
     const checkingIn = !reopening && status === "in_house" && previous?.status !== "in_house";
     const checkingOut = status === "checked_out" && previous?.status !== "checked_out";
@@ -1107,6 +1165,7 @@ function splitPartialStay(db, id, body, user) {
       folio_mode,created_by,nightly_cents,breakfast,folio_holder,checked_in_by,checked_in_at)
       VALUES(?,?,?,?,?,'in_house','shared',?,?,?,?,?,?) RETURNING *`)
       .get(holder, selected.length, day, r.check_out, r.platform_id, user.id, targetRate, r.breakfast, holder, user.id, new Date().toISOString());
+    saveBreakfastDays(db, child.id, null, day, r.check_out, r.breakfast, before.breakfast_days.filter((morning) => morning > day));
     db.prepare("INSERT INTO reservation_splits(child_id,source_id,day,shared_unit_id) VALUES(?,?,?,?)")
       .run(child.id, id, day, sharedUnit);
     const copy = db.prepare("INSERT INTO guests(reservation_id,name) VALUES(?,?)");
@@ -1148,7 +1207,8 @@ export function reservationModule(db) {
     // Breakfast is served the morning after each booked night, including checkout.
     const guests = db.prepare(`
       WITH stays AS (
-        SELECT * FROM reservations WHERE breakfast=1 AND status NOT IN ('cancelled','no_show') AND check_in<? AND check_out>=?
+        SELECT * FROM reservations r WHERE status NOT IN ('cancelled','no_show') AND check_in<? AND check_out>=?
+          AND (breakfast=1 OR EXISTS(SELECT 1 FROM reservation_breakfast_days b WHERE b.reservation_id=r.id AND b.day=?))
       ), people AS (
         SELECT g.*, ROW_NUMBER() OVER (PARTITION BY g.reservation_id ORDER BY g.id) AS position
         FROM guests g JOIN stays r ON r.id=g.reservation_id WHERE g.joined_on IS NULL
@@ -1176,7 +1236,7 @@ export function reservationModule(db) {
       FROM stays r JOIN guests g ON g.reservation_id=r.id JOIN units u ON u.id=g.unit_id
       JOIN rooms room ON room.id=u.room_id WHERE g.joined_on<?
       ORDER BY room_name,reservation_id,g.id
-    `).all(day, day, day, day, day, day, day);
+    `).all(day, day, day, day, day, day, day, day);
     res.json(guests);
   });
   router.post("/", (req, res) =>

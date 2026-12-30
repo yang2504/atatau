@@ -1,0 +1,101 @@
+.app-modal.reservation-dialog {
+  width: min(1090px, calc(100vw - 24px));
+  max-height: 96dvh;
+  padding: clamp(12px, 2vw, 24px);
+}
+.reservation-dialog .modal-heading { margin-bottom: 10px; }
+.booking-layout {
+  display: grid;
+  grid-template-columns: minmax(362px, 2fr) minmax(0, 3fr);
+  align-items: start;
+  gap: 24px;
+}
+.reservation-dialog :is(.form-stack, .form-grid) { min-width: 0; gap: 12px; }
+.reservation-dialog :is(.form-stack, .form-grid) > * { min-width: 0; }
+.reservation-dialog :is(input, select, textarea) { min-width: 0; max-width: 100%; }
+.reservation-dialog .form-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: end; }
+.reservation-dialog .stay-picker { border-radius: 14px; padding: 10px 12px; }
+.reservation-dialog .stay-summary { justify-content: space-between; gap: 6px; padding-inline: 6px; }
+.reservation-dialog .stay-summary strong { font-size: 1.05rem; }
+.reservation-dialog .stay-picker .rdp-root { margin-block: 4px; }
+.reservation-dialog .stay-picker .muted { margin: 0; text-align: center; }
+.booking-details > details { border-top: 1px solid var(--border); padding-top: 10px; }
+.booking-details summary { cursor: pointer; }
+.reservation-dialog legend, .breakfast-plan legend { color: #214f41; font-size: .95rem; font-weight: 700; }
+.breakfast-plan { min-width: 0; padding: 10px 12px; border-radius: 14px; }
+.breakfast-plan legend svg { vertical-align: text-bottom; }
+.breakfast-plan p, .booking-total p { margin: 6px 0 0; color: #41594b; font-size: .875rem; line-height: 1.4; }
+.breakfast-plan .plan-count { color: #1d4738; font-size: .96rem; }
+.plan-options { display: flex; flex-wrap: wrap; gap: 5px; }
+.plan-options button {
+  flex: 1 0 auto;
+  min-height: 38px;
+  padding: 6px 9px;
+  border: 1px solid #95afa2;
+  background: white;
+  color: #214f41;
+  border-radius: 8px;
+  font: inherit;
+  font-size: .88rem;
+  font-weight: 650;
+}
+.plan-options button:hover { background: #e0efdf; }
+.plan-options button[aria-pressed=true] { background: #20523f; color: white; border-color: #20523f; }
+.app-modal .breakfast-plan .plan-quantity { grid-template-columns: 1fr auto; align-items: center; margin-top: 8px; }
+.plan-dates {
+  margin-top: 8px;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(100px, 1fr));
+  max-height: 164px;
+  overflow-y: auto;
+  gap: 6px;
+  padding: 2px;
+}
+.app-modal .plan-dates label {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 7px;
+  font-size: .875rem;
+  cursor: pointer;
+  border: 1px solid #ced9cf;
+  border-radius: 7px;
+}
+.plan-dates input { margin: 0; accent-color: #20523f; }
+.plan-dates label:has(:checked) { border-color: #438560; background: #e4f2df; }
+.booking-total {
+  padding: 14px;
+  display: grid;
+  align-items: center;
+  grid-template-columns: minmax(150px, 2fr) minmax(0, 3fr);
+  gap: 16px;
+  background: #eff6ee;
+  border: 1px solid #bbd5bf;
+  border-radius: 12px;
+  color: #164334;
+}
+.booking-total > div { display: grid; gap: 7px; font-size: .95rem; }
+.app-modal .booking-total input[type=number] { font-size: 1.25rem; font-weight: 700; color: #164334; }
+@media (max-width: 875px) {
+  .booking-layout { grid-template-columns: minmax(0, 1fr); gap: 16px; }
+  .reservation-dialog .stay-picker .rdp-root { --rdp-day-width: min(44px, 11vw); }
+}
+@media (max-width: 580px) {
+  .reservation-dialog .form-grid, .booking-total { grid-template-columns: minmax(0, 1fr); }
+  .reservation-dialog .stay-picker { padding-inline: 5px; }
+}
+.booking-tools { display: flex; gap: 6px; flex-wrap: wrap; }
+.booking-tools .group-booking-summary { flex-basis: 100%; }
+.reservation-dialog .booking-pay .bed-option { font-size: .95rem !important; min-height: 42px; cursor: pointer; }
+.reservation-dialog .booking-pay .bed-option:has(:checked) { background: #dceedd; }
+.reservation-dialog .booking-actions { background: white; padding-block: 10px 0; }
+@media (min-width: 876px) and (min-height: 600px) {
+  .app-modal.reservation-dialog { padding-block: 14px; scroll-padding-bottom: 100px; }
+  .reservation-dialog .booking-actions {
+    position: sticky;
+    bottom: -14px;
+    z-index: 2;
+    padding-bottom: 10px;
+    margin-bottom: -10px;
+  }
+}

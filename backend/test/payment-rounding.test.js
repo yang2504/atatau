@@ -135,3 +135,58 @@ test("Ventas Pub y movimientos de caja validan el precio, los límites de tarjet
   await request("/cash/" + entry.id, { ...cash, card_rounding: "up" }, 200, "PATCH");
   assert.equal((await request("/cash/daily")).find((row) => row.id === entry.id).surcharge_cents, 100);
 });
+
+test("El total entero acordado se conserva en la reserva, las noches, la hoja y caja", async (t) => {
+  const { request } = await setup(t);
+  const day = localDay();
+  await request("/rooms", { name: "Privada", type: "private", capacity: 2 }, 201);
+  const [room] = await request("/rooms");
+  const draft = { guest_name: "Hostelworld", pax: 1, unit_ids: [room.units[0].id], check_in: day,
+    check_out: new Date(Date.parse(day) + 15 * 86400000).toISOString().slice(0, 10),
+    platform_id: 3, status: "confirmed", folio_mode: "shared", nightly_cents: 15253 };
+  await request("/reservations", { ...draft, lodging_total_cents: 228795 }, 400);
+  const { id } = await request("/reservations", { ...draft, lodging_total_cents: 228800 }, 201);
+  const path = "/reservations/" + id;
+  for (const total of [228800, 228700, 225000]) {
+    await request(path, { ...draft, lodging_total_cents: total }, 200, "PUT");
+    const [r] = await request("/reservations");
+    assert.equal(r.nightly_cents, 15253);
+    assert.equal(r.folio_balance_cents, total);
+    assert.equal(r.has_custom_rates, false);
+    assert.equal(Object.values(r.night_rates).reduce((sum, n) => sum + n, 0), total);
+    assert.ok(Object.values(r.night_rates).every((n) => n % 100 === 0));
+  }
+  await request(path, { ...draft, stay_payment: { method: "Efectivo", amount_cents: 225000 } }, 200, "PUT");
+  const [paid] = await request("/reservations");
+  assert.equal(paid.paid_nights.length, 15);
+  assert.equal(paid.folio_balance_cents, 0);
+  assert.equal((await request("/cash/turns/current")).entries[0].base_cents, 225000);
+  await request(path, { ...draft, lodging_total_cents: 228800 }, 409, "PUT");
+});
+
+test("Desayuno por mañana, validación de fechas, traslado y recorte de la estadía", async (t) => {
+  const { request } = await setup(t);
+  const date = (n) => new Date(Date.parse(localDay()) + n * 86400000).toISOString().slice(0, 10);
+  await request("/rooms", { name: "Privada", type: "private", capacity: 2 }, 201);
+  const [room] = await request("/rooms");
+  const draft = { guest_name: "Prueba", pax: 2, unit_ids: [room.units[0].id], check_in: date(1), check_out: date(5),
+    platform_id: 3, status: "confirmed", folio_mode: "shared", nightly_cents: 15253, lodging_total_cents: 61000 };
+  for (const breakfast_days of [[date(1)], [date(6)], [date(2), date(2)], ["fecha"], 2])
+    await request("/reservations", { ...draft, breakfast_days }, 400);
+  const { id } = await request("/reservations", { ...draft, breakfast_days: [date(2), date(5)] }, 201);
+  const path = "/reservations/" + id;
+  const report = async (n) => (await request("/reservations/breakfast?day=" + date(n))).length;
+  assert.deepEqual(await Promise.all([1, 2, 3, 4, 5].map(report)), [0, 2, 0, 0, 2]);
+  const moved = { ...draft, check_in: date(2), check_out: date(6), lodging_total_cents: undefined };
+  await request(path, moved, 200, "PUT");
+  const [r] = await request("/reservations");
+  assert.deepEqual(r.breakfast_days, [date(3), date(6)]);
+  assert.equal(r.folio_balance_cents, 61000);
+  assert.equal(r.has_custom_rates, false);
+  await request(path, { ...moved, check_out: date(5) }, 200, "PUT");
+  assert.deepEqual((await request("/reservations"))[0].breakfast_days, [date(3)]);
+  await request(path, { ...moved, check_out: date(5), breakfast: 1, breakfast_days: [] }, 200, "PUT");
+  assert.equal(await report(4), 2);
+  await request(path, { ...moved, check_out: date(5), breakfast: 0, breakfast_days: [] }, 200, "PUT");
+  assert.equal(await report(4), 0);
+});

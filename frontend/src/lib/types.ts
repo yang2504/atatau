@@ -50,6 +50,8 @@ export type Reservation = {
   status: "pending" | "confirmed" | "in_house" | "checked_out" | "cancelled" | "no_show";
   no_show_at: string | null;
   breakfast: number;
+  breakfast_days: string[];
+  has_custom_rates: boolean;
   created_by_name: string;
   checked_in_by_name: string | null;
   checked_in_at: string | null;
